@@ -40,9 +40,9 @@ internal static class TestServers
     public static GameServer Create(int viewDistance = ViewDistance, int verticalDistance = VerticalDistance,
         string? savePath = null, int? seed = Seed, GameMode? defaultMode = null,
         IReadOnlyList<(string Id, IMod Mod)>? mods = null, Action<string>? modLog = null,
-        IReadOnlyList<Shared.Modding.ModInfo>? modInfos = null) =>
+        IReadOnlyList<Shared.Modding.ModInfo>? modInfos = null, bool naturalSpawning = false) =>
         new(seed, generatorThreads: 2, viewDistance, verticalDistance, spawnColumn: null, savePath, defaultMode,
-            modInfos ?? [], mods ?? [], modLog ?? Console.WriteLine);
+            modInfos ?? [], mods ?? [], modLog ?? Console.WriteLine, naturalSpawning);
 
     /// <summary>Сколько чанков получает игрок при дальности по умолчанию для тестов.</summary>
     public static int AreaSize(int viewDistance = ViewDistance, int verticalDistance = VerticalDistance) =>

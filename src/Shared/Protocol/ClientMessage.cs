@@ -7,6 +7,9 @@ namespace Shared.Protocol;
 /// <summary>Сообщение от клиента серверу.</summary>
 public abstract record ClientMessage;
 
+/// <summary>Удар по мобу: сервер заново проверяет луч, препятствия и перезарядку.</summary>
+public sealed record AttackEntity(Entities.EntityId Entity, Vector3d EyePosition, Vector3 LookDirection) : ClientMessage;
+
 /// <summary>Первое сообщение после подключения.</summary>
 public sealed record JoinRequest(string PlayerName) : ClientMessage;
 

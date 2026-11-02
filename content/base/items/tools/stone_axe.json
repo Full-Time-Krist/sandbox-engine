@@ -8,5 +8,6 @@
     "type": "axe",
     "tier": 2,
     "speed": 4.0
-  }
+  },
+  "damage": 3
 }

@@ -17,7 +17,7 @@ internal readonly struct MobVertex(Vector3 position, Vector2 uv, Vector3 normal)
 /// <param name="HeadTurn">Поворот головы относительно тела, радианы.</param>
 /// <param name="Walk">Пройденный путь, блоков — фаза шага.</param>
 /// <param name="Swing">Размах шага, 0–1.</param>
-internal readonly record struct MobPoseState(float Yaw, float HeadTurn, float Walk, float Swing);
+internal readonly record struct MobPoseState(float Yaw, float HeadTurn, float Walk, float Swing, float Death = 0);
 
 /// <summary>Меш частей модели и их поза в кадре. Без OpenGL — проверяется тестами.</summary>
 internal static class MobPose
@@ -66,7 +66,8 @@ internal static class MobPose
     public static void Compute(MobModel model, in MobPoseState state, Span<Matrix4x4> result)
     {
         // Как у камеры: поворот yaw смотрит на (sin yaw, −cos yaw), а CreateRotationY(−yaw) переводит −Z именно туда.
-        var body = Matrix4x4.CreateRotationY(-state.Yaw);
+        var body = Matrix4x4.CreateRotationZ(Math.Clamp(state.Death, 0, 1) * MathF.PI / 2)
+            * Matrix4x4.CreateRotationY(-state.Yaw);
         var phase = MathF.Sin(state.Walk * StridePerBlock) * state.Swing;
         for (var i = 0; i < model.Parts.Length; i++)
         {

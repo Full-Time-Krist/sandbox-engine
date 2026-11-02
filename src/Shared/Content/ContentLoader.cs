@@ -226,7 +226,7 @@ public static partial class ContentLoader
 
                 case "item":
                     CheckProperties(root, file, "type", "name", "maxStackSize", "placesBlock", "behavior", "displayName", "icon", "tool",
-                        "spawnsMob", "override");
+                        "spawnsMob", "damage", "override");
                     if (name == ItemRegistry.AirName)
                         throw Error(file, $"имя '{name}' зарезервировано для пустого предмета и не должно объявляться в JSON.");
                     if (!isOverride && !itemNames.Add(name))
@@ -247,7 +247,7 @@ public static partial class ContentLoader
                     if (spawnsMob is not null && placesBlock is not null)
                         throw Error(file, "предмет не может ставить и блок (placesBlock), и моба (spawnsMob).");
                     (isOverride ? itemOverrides : items).Add(new ItemJson(file.Path, pack, name, maxStackSize, placesBlock, behavior,
-                        OptionalString(root, "displayName", file), icon, ToolOf(root, file), spawnsMob));
+                        OptionalString(root, "displayName", file), icon, ToolOf(root, file), spawnsMob, DamageOf(root, file)));
                     break;
 
                 case "recipe":
@@ -275,7 +275,7 @@ public static partial class ContentLoader
 
                 case "mob":
                     CheckProperties(root, file, "type", "name", "displayName", "health", "speed", "size", "behavior", "drops", "model",
-                        "texture", "override");
+                        "texture", "attack", "spawn", "override");
                     if (!isOverride && !mobNames.Add(name))
                         throw Error(file, $"моб '{name}' объявлен более одного раза.");
                     (isOverride ? mobOverrides : mobs).Add(MobOf(root, file, pack, name));
@@ -329,7 +329,7 @@ public static partial class ContentLoader
             if (item.SpawnsMob is not null && !mobIds.TryGetValue(item.SpawnsMob, out spawnedMob))
                 throw new ContentLoadException($"Файл '{item.Path}': предмет '{item.Name}' ставит неизвестного моба '{item.SpawnsMob}'.");
 
-            itemRegistry.Register(item.Name, item.MaxStackSize, placedBlock, item.Behavior, item.Tool, spawnedMob);
+            itemRegistry.Register(item.Name, item.MaxStackSize, placedBlock, item.Behavior, item.Tool, spawnedMob, item.Damage);
             if (item.DisplayName is not null)
                 displayNames.Add(item.Name, item.DisplayName);
             if (item.Icon is not null)
@@ -344,11 +344,17 @@ public static partial class ContentLoader
         var mobLooks = ImmutableDictionary.CreateBuilder<string, MobLook>(StringComparer.Ordinal);
         foreach (var mob in sortedMobs)
         {
-            var drops = mob.Drops.Select(drop => itemRegistry.TryGet(drop.Item, out var item)
+            var drops = mob.Drops.Select(drop => itemRegistry.TryGet(drop.Item, out var item) && !item.Id.IsAir
                     ? new MobDrop(item.Id, drop.Min, drop.Max)
                     : throw new ContentLoadException($"Файл '{mob.Path}': моб '{mob.Name}' роняет неизвестный предмет '{drop.Item}'."))
                 .ToImmutableArray();
-            var definition = mobRegistry.Register(mob.Name, mob.Health, mob.Speed, mob.Width, mob.Height, mob.Behavior, drops);
+            BlockId? ground = null;
+            if (mob.Ground is { } groundName)
+                ground = blockRegistry.TryGet(groundName, out var groundBlock) && !groundBlock.Id.IsAir ? groundBlock.Id
+                    : throw new ContentLoadException($"Файл '{mob.Path}': неизвестный блок появления '{groundName}'.");
+            var spawning = mob.Spawn is { } rule ? rule with { Ground = ground } : null;
+            var definition = mobRegistry.Register(mob.Name, mob.Health, mob.Speed, mob.Width, mob.Height, mob.Behavior, drops,
+                mob.Attack, spawning);
             if (definition.Id != mobIds[mob.Name])
                 throw new InvalidOperationException($"Id моба '{mob.Name}' разошёлся с заранее розданным.");
             if (mob.DisplayName is not null)
@@ -412,7 +418,53 @@ public static partial class ContentLoader
         var model = root.TryGetProperty("model", out var modelValue) ? TextureName(modelValue, "model", pack, file) : name;
         var texture = root.TryGetProperty("texture", out var textureValue) ? TextureName(textureValue, "texture", pack, file) : name;
         return new MobJson(file.Path, pack, name, OptionalString(root, "displayName", file), health, speed, width, height, behavior,
-            drops.ToImmutable(), new MobLook(model, texture));
+            drops.ToImmutable(), new MobLook(model, texture), AttackOf(root, file), SpawnOf(root, file), GroundOf(root, file));
+    }
+
+    private static int DamageOf(JsonElement root, ContentJsonFile file)
+    {
+        var damage = root.TryGetProperty("damage", out _) ? RequiredInt32(root, "damage", file) : 1;
+        if (damage < 1)
+            throw Error(file, "damage должен быть целым числом не меньше 1.");
+        return damage;
+    }
+
+    private static MobAttack? AttackOf(JsonElement root, ContentJsonFile file)
+    {
+        if (!root.TryGetProperty("attack", out var attack))
+            return null;
+        if (attack.ValueKind != JsonValueKind.Object)
+            throw Error(file, "attack должен быть объектом {damage, reach, cooldownTicks}.");
+        CheckProperties(attack, file, "damage", "reach", "cooldownTicks");
+        var damage = RequiredInt32(attack, "damage", file);
+        var reach = OptionalNumber(attack, "reach", 0, file);
+        var cooldown = RequiredInt32(attack, "cooldownTicks", file);
+        if (damage < 1 || !(reach > 0 && reach <= 6) || cooldown < 1)
+            throw Error(file, "attack: damage и cooldownTicks ≥ 1, reach — больше 0 и не больше 6.");
+        return new MobAttack(damage, reach, cooldown);
+    }
+
+    private static MobSpawning? SpawnOf(JsonElement root, ContentJsonFile file)
+    {
+        if (!root.TryGetProperty("spawn", out var spawn))
+            return null;
+        if (spawn.ValueKind != JsonValueKind.Object)
+            throw Error(file, "spawn должен быть объектом {group, minLight, maxLight, ground?}.");
+        CheckProperties(spawn, file, "group", "minLight", "maxLight", "ground");
+        var group = RequiredString(spawn, "group", file);
+        var min = RequiredInt32(spawn, "minLight", file);
+        var max = RequiredInt32(spawn, "maxLight", file);
+        if (group is not ("hostile" or "passive") || min < 0 || max > 15 || min > max)
+            throw Error(file, "spawn: group — hostile или passive, 0 ≤ minLight ≤ maxLight ≤ 15.");
+        return new MobSpawning(group, min, max);
+    }
+
+    private static string? GroundOf(JsonElement root, ContentJsonFile file)
+    {
+        var ground = root.TryGetProperty("spawn", out var spawn) ? OptionalString(spawn, "ground", file) : null;
+        if (ground is not null && !ContentNames.IsValid(ground))
+            throw Error(file, "spawn.ground должен иметь вид 'namespace:name'.");
+        return ground;
     }
 
     /// <summary>
@@ -871,9 +923,10 @@ public static partial class ContentLoader
     private sealed record BlockJson(string Path, string Pack, string Name, bool IsOpaque, bool IsSolid, BlockTextures? Textures,
         BlockMining Mining, int Light, BlockShape Shape, bool NeedsSupport, bool BlocksLight);
     private sealed record ItemJson(string Path, string Pack, string Name, int MaxStackSize, string? PlacesBlock, string? Behavior,
-        string? DisplayName, string? Icon, ToolInfo? Tool, string? SpawnsMob);
+        string? DisplayName, string? Icon, ToolInfo? Tool, string? SpawnsMob, int Damage);
     private sealed record MobJson(string Path, string Pack, string Name, string? DisplayName, int Health, float Speed, double Width,
-        double Height, string Behavior, ImmutableArray<(string Item, int Min, int Max)> Drops, MobLook Look);
+        double Height, string Behavior, ImmutableArray<(string Item, int Min, int Max)> Drops, MobLook Look,
+        MobAttack? Attack, MobSpawning? Spawn, string? Ground);
     private sealed record RecipeJson(string Path, string Pack, string Name, StackJson Result, ImmutableArray<StackJson> Ingredients,
         string? Station);
     private sealed record StackJson(string Item, int Count);

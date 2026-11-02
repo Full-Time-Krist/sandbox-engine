@@ -75,6 +75,9 @@ internal sealed class ClientSession(IConnection<ServerMessage, ClientMessage> co
     /// <summary>Игрок погиб и ещё не возродился: его действия не принимаются, пока клиент не пришлёт <see cref="Respawn"/>.</summary>
     public bool IsDead { get; set; }
 
+    /// <summary>Первый тик, когда игрок снова может ударить (смена предмета не сбрасывает).</summary>
+    public long AttackReadyAt { get; set; }
+
     public void SetMode(GameMode mode)
     {
         Mode = mode;

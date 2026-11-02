@@ -44,6 +44,9 @@ internal sealed class ClientEntity(EntityKind kind, ItemStack item, Vector3d pos
     /// <summary>Когда сущность в последний раз получила урон — по часам кадра клиента, секунды; для вспышки (шаг 9.4).</summary>
     public double HurtAt { get; set; } = double.NegativeInfinity;
 
+    public double? DiedAt { get; set; }
+    public const double DeathSeconds = 0.6;
+
     /// <summary>Положение между двумя последними тиками: <paramref name="alpha"/> 0 — прошлый тик, 1 — последний.</summary>
     public Vector3d At(float alpha) => Previous + (Current - Previous) * alpha;
 
@@ -108,7 +111,7 @@ internal sealed class ClientEntities
     }
 
     /// <summary>Применяет сообщение о сущностях. Возвращает false, если оно не о них.</summary>
-    public bool Apply(ServerMessage message)
+    public bool Apply(ServerMessage message, double seconds = 0)
     {
         switch (message)
         {
@@ -130,6 +133,19 @@ internal sealed class ClientEntities
                 }
                 return true;
 
+            case EntityHurt hurt:
+                if (_entities.TryGetValue(hurt.Entity, out var wounded))
+                    wounded.HurtAt = seconds;
+                return true;
+
+            case EntityDied died:
+                if (_entities.TryGetValue(died.Entity, out var dead))
+                {
+                    dead.DiedAt = seconds;
+                    dead.HurtAt = seconds;
+                }
+                return true;
+
             case EntityRemoved removed:
                 _entities.Remove(removed.Entity);
                 return true;
@@ -141,6 +157,18 @@ internal sealed class ClientEntities
 
     public bool TryGet(EntityId entity, out ClientEntity value) => _entities.TryGetValue(entity, out value!);
 
+    private readonly List<EntityId> _expired = [];
+
+    public void RemoveDead(double seconds)
+    {
+        _expired.Clear();
+        foreach (var (id, entity) in _entities)
+            if (entity.DiedAt is { } died && seconds - died >= ClientEntity.DeathSeconds)
+                _expired.Add(id);
+        foreach (var id in _expired)
+            _entities.Remove(id);
+    }
+
     /// <summary>
     /// Ближайший моб, в короб тела которого попадает луч не дальше <paramref name="maxDistance"/>: тот, что нарисован
     /// в этом кадре (положение — по доле тика <paramref name="alpha"/>). Неизвестный реестру вид не выделяется.
@@ -151,7 +179,7 @@ internal sealed class ClientEntities
         (EntityId, ClientEntity, double)? best = null;
         foreach (var (id, entity) in _entities)
         {
-            if (entity.Kind != EntityKind.Mob || !mobs.Contains(entity.Mob))
+            if (entity.Kind != EntityKind.Mob || entity.DiedAt != null || !mobs.Contains(entity.Mob))
                 continue;
             var mob = mobs.Get(entity.Mob);
             if (VoxelRaycast.Distance(BoxPhysics.BodyAt(entity.At(alpha), mob.Width, mob.Height), origin, direction) is { } distance

@@ -1,0 +1,8 @@
+{
+  "type": "item",
+  "name": "base:stone_sword",
+  "maxStackSize": 1,
+  "icon": "stone_sword",
+  "displayName": "Каменный меч",
+  "damage": 5
+}

@@ -56,7 +56,7 @@ internal sealed class WorldSave : IDisposable
     /// Версия 4 (шаг 7.4): таблица <c>entities</c> — предметы на земле.
     /// Версия 5 (шаг 7.5): у игрока здоровье.
     /// </summary>
-    public const int FormatVersion = 5;
+    public const int FormatVersion = 6;
 
     /// <summary>
     /// Столбцы игрока, появившиеся в версии 2. Новая база создаётся сразу с ними, у базы версии 1 их добавляет
@@ -148,7 +148,10 @@ internal sealed class WorldSave : IDisposable
                     UpgradeFrom2();
                 if (version <= 3)
                     UpgradeFrom3();
-                UpgradeFrom4();
+                if (version <= 4)
+                    UpgradeFrom4();
+                // Формат 6 добавляет вид mob в самодостаточные записи сущностей; таблицы прежние.
+                Execute(_writeConnection, "UPDATE meta SET value = 6 WHERE key = 'format_version';");
                 UpgradedFrom = (int)version;
             }
             if (version != null)

@@ -143,6 +143,9 @@ internal sealed class ClientApp(
     /// рамка, а ЛКМ не ломает блок за ним (удар по мобу — шаг 9.4).
     /// </summary>
     private ClientEntity? _mobTarget;
+    private Shared.Entities.EntityId _mobTargetId;
+    private readonly ButtonRepeat _attackRepeat = new(0.5);
+    private IReadOnlyDictionary<string, string> _mobDisplayNames = null!;
 
     protected override void OnLoad()
     {
@@ -154,6 +157,7 @@ internal sealed class ClientApp(
         _registry = content.Blocks;
         _items = content.Items;
         _mobs = content.Mobs;
+        _mobDisplayNames = content.MobDisplayNames;
         _questRegistry = content.Quests;
         _inventory = new Inventory(_items);
         UpdateStatusText();
@@ -365,9 +369,15 @@ internal sealed class ClientApp(
                     UpdateStatusText();
                     break;
 
+                case PlayerKnockback knockback:
+                    _controller.Knockback(knockback.Velocity);
+                    break;
+
                 case DeathNotice death:
                     // Вещи уже выпали на сервере (и с курсора тоже): экраны закрываются без возврата курсора.
-                    _deathCause = death.Cause;
+                    _deathCause = death.Cause == "base:mob" && _mobs.Contains(death.Killer)
+                        ? "Убийца: " + _mobDisplayNames.GetValueOrDefault(_mobs.Get(death.Killer).Name, _mobs.Get(death.Killer).Name)
+                        : DeathCauses.Text(death.Cause);
                     _inventoryOpen = false;
                     _inventoryScreen.Close();
                     _journalOpen = false;
@@ -391,7 +401,7 @@ internal sealed class ClientApp(
                     break;
 
                 default:
-                    if (!_entities.Apply(message))
+                    if (!_entities.Apply(message, _clock.Elapsed.TotalSeconds))
                         Console.WriteLine($"[Client] Неизвестное сообщение {message.GetType().Name}");
                     break;
             }
@@ -426,10 +436,12 @@ internal sealed class ClientApp(
         _target = VoxelRaycast.Cast(_world.Chunks, _registry, eye, _camera.Forward, GameRules.BlockReach);
         // Моб ближе блока закрывает его собой: выделен моб, блок за ним не выделяется и не ломается.
         _mobTarget = null;
+        _entities.RemoveDead(_clock.Elapsed.TotalSeconds);
         if (_entities.RaycastMob(_mobs, eye, _camera.Forward, GameRules.EntityReach, alpha) is { } mobHit
             && (_target is not { } blockHit || mobHit.Distance < blockHit.Distance))
         {
             _mobTarget = mobHit.Value;
+            _mobTargetId = mobHit.Entity;
             _target = null;
         }
         if (actionsAllowed)
@@ -442,6 +454,7 @@ internal sealed class ClientApp(
             StopBreaking();
             _primaryRepeat.Reset();
             _secondaryRepeat.Reset();
+            _attackRepeat.Reset();
         }
 
         var stats = _chunkRenderer.Update(_world, eye);
@@ -479,7 +492,7 @@ internal sealed class ClientApp(
             _journal.Draw(_framebufferSize, _quests, _inventory, _mode == GameMode.Survival);
         _hud.DrawToasts(_framebufferSize, deltaTime);
         if (_deathCause != null)
-            _hud.DrawDeath(_framebufferSize, DeathCauses.Text(_deathCause), MouseFramebufferPosition);
+            _hud.DrawDeath(_framebufferSize, _deathCause, MouseFramebufferPosition);
     }
 
     /// <summary>
@@ -687,11 +700,13 @@ internal sealed class ClientApp(
         // В творческом блок ломается сразу, поэтому удержание ЛКМ повторяет действие с паузой; в выживании ЛКМ ломает
         // удержанием, и темп задаёт твёрдость блока.
         var now = _clock.Elapsed.TotalSeconds;
+        var attack = _attackRepeat.Update(Input.WasMousePressed(MouseButton.Left), Input.IsMouseDown(MouseButton.Left), now);
         if (_mobTarget != null)
         {
-            // ЛКМ по мобу — удар (шаг 9.4); пока — ничего, но и не ломание блока за ним.
             _primaryRepeat.Reset();
             StopBreaking();
+            if (attack)
+                connection.Send(new AttackEntity(_mobTargetId, _controller.EyePosition, _camera.Forward));
         }
         else if (_mode == GameMode.Creative)
         {

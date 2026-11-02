@@ -13,6 +13,13 @@ internal struct Position
     public Vector3d Value;
 }
 
+/// <summary>Неуязвимость к повторному удару и перезарядка атаки: абсолютные номера тиков сервера.</summary>
+internal struct Hurt
+{
+    public long Until;
+    public long AttackReadyAt;
+}
+
 /// <summary>Падающее тело: скорость, опора и форма (<see cref="BoxPhysics.Fall"/>). Двигает <see cref="MovementSystem"/>.</summary>
 internal struct Body
 {

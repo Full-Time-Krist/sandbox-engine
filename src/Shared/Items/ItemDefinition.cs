@@ -16,6 +16,9 @@ namespace Shared.Items;
 /// <param name="Tool">Свойства инструмента или null, если предмет не инструмент.</param>
 public sealed record ItemDefinition(ItemId Id, string Name, int MaxStackSize, BlockId? Block, string Behavior, ToolInfo? Tool = null)
 {
+    /// <summary>Урон в ближнем бою. У пустой руки и обычного предмета — 1.</summary>
+    public int Damage { get; init; } = 1;
+
     /// <summary>Какого моба ставит в мир (яйцо призыва, поле <c>spawnsMob</c>); <see cref="Mobs.MobId.None"/> — никакого.</summary>
     public Mobs.MobId SpawnsMob { get; init; }
 }

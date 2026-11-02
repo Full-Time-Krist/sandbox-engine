@@ -108,6 +108,8 @@ public sealed class GameServer : IDisposable
     private readonly List<ChunkPos> _lightChanged = [];
     private readonly ItemSystem _itemSystem;
     private readonly EntityPersistence _entityPersistence;
+    private readonly CombatSystem _combat;
+    private readonly MobSpawningSystem? _mobSpawning;
 
     /// <summary>Разлёт добычи. Без сида: на исход игры он не влияет, тесты проверяют не точку, а что предмет есть.</summary>
     private readonly Random _random = new();
@@ -142,7 +144,7 @@ public sealed class GameServer : IDisposable
     /// <param name="modLog">Куда пишут моды и ошибки их обработчиков (тесты перехватывают).</param>
     internal GameServer(int? seed, int? generatorThreads, int viewDistance, int verticalDistance,
         (int X, int Z)? spawnColumn, string? savePath, GameMode? defaultMode,
-        IReadOnlyList<ModInfo> mods, IReadOnlyList<(string Id, IMod Mod)> extraMods, Action<string> modLog)
+        IReadOnlyList<ModInfo> mods, IReadOnlyList<(string Id, IMod Mod)> extraMods, Action<string> modLog, bool naturalSpawning = true)
     {
         _viewDistance = viewDistance;
         _verticalDistance = verticalDistance;
@@ -159,6 +161,8 @@ public sealed class GameServer : IDisposable
         _mobs = content.Mobs;
         _mobNames = [.. _mobs.All.Select(m => m.Name)];
         MobAi = new MobAi(_mobs, _random);
+        _combat = new CombatSystem(Entities, _mobs, _items, _random);
+        _mobSpawning = naturalSpawning ? new MobSpawningSystem(_mobs, _random) : null;
         _recipes = content.Recipes;
         _events = new GameEvents(modLog);
         _quests = new QuestTracker(content.Quests, _events);
@@ -184,7 +188,7 @@ public sealed class GameServer : IDisposable
         }
 
         _editor = new WorldEditor(this);
-        _entityPersistence = new EntityPersistence(Entities, _save, _items);
+        _entityPersistence = new EntityPersistence(Entities, _save, _items, _mobs);
         // Мир прошлой версии (без времени в сохранении) и новый мир начинают утром.
         _worldTime = _save?.LoadTime() ?? DayCycle.NewWorldTime;
     }
@@ -315,6 +319,7 @@ public sealed class GameServer : IDisposable
         MovementSystem.Run(Entities, World.Chunks, _registry);
         MobAi.Run(Entities, World.Chunks, _registry, _sessions);
         MobEntities.Move(Entities, _mobs, World.Chunks, _registry);
+        _combat.MobAttacks(_tick, World.Chunks, _registry, _sessions, Damage);
         _itemSystem.PickUp(Entities, _sessions, (session, stack) => _events.Raise(new ItemPickedUp(_editor, session, stack)));
         _itemSystem.Merge(Entities);
         _events.Dispatch();
@@ -322,6 +327,7 @@ public sealed class GameServer : IDisposable
         World.CollectGenerated();
         while (World.TryTakeLoadedEntities(out var loadedChunk, out var entityData))
             _entityPersistence.Restore(loadedChunk, entityData);
+        _mobSpawning?.Run(_tick, _worldTime, Entities, World, _registry, _sessions);
         // Свет, изменённый действиями и пришедшими чанками, — до рассылки чанков: новые чанки и так несут свежий свет.
         SendLightChanges();
         foreach (var session in _sessions)
@@ -572,6 +578,10 @@ public sealed class GameServer : IDisposable
                 HandleUseItem(session, use);
                 break;
 
+            case AttackEntity attack when session.IsJoined:
+                _combat.Attack(session, attack, _tick, World.Chunks, _registry, _sessions);
+                break;
+
             case StopBreaking when session.IsJoined:
                 session.Breaking = null;
                 break;
@@ -783,7 +793,7 @@ public sealed class GameServer : IDisposable
     }
 
     /// <summary>Урон игроку в выживании: здоровье, сообщение клиенту, событие модов; до нуля — смерть.</summary>
-    internal void Damage(ClientSession session, int amount, string cause)
+    internal void Damage(ClientSession session, int amount, string cause, Shared.Mobs.MobId killer = default)
     {
         if (amount <= 0 || session.IsDead || session.Mode != GameMode.Survival)
             return;
@@ -794,14 +804,14 @@ public sealed class GameServer : IDisposable
         SendHealth(session);
         _events.Raise(new PlayerDamaged(_editor, session, amount, cause));
         if (health.Current == 0)
-            Die(session, cause);
+            Die(session, cause, killer);
     }
 
     /// <summary>
     /// Смерть: весь инвентарь и курсор выпадают предметами на месте (их можно подобрать, вернувшись), клиент получает
     /// экран смерти, действия игрока до возрождения не принимаются.
     /// </summary>
-    private void Die(ClientSession session, string cause)
+    private void Die(ClientSession session, string cause, Shared.Mobs.MobId killer)
     {
         session.IsDead = true;
         session.Breaking = null;
@@ -816,7 +826,7 @@ public sealed class GameServer : IDisposable
             ItemEntities.Spawn(Entities, center, velocity, stack, ItemEntities.ThrowPickupDelay);
         }
 
-        session.Connection.Send(new DeathNotice(cause));
+        session.Connection.Send(new DeathNotice(cause, killer));
         Console.WriteLine($"[Server] {session.PlayerName} погиб ({cause})");
         _events.Raise(new PlayerDied(_editor, session, cause));
     }
@@ -877,6 +887,11 @@ public sealed class GameServer : IDisposable
         }
 
         // Сервер сам повторяет луч по своей копии мира: клиент не может указать произвольный блок.
+        if (_combat.Raycast(World.Chunks, _registry, use.EyePosition, use.LookDirection, GameRules.BlockReach) != null)
+        {
+            session.Breaking = null;
+            return;
+        }
         var target = VoxelRaycast.Cast(World.Chunks, _registry, use.EyePosition, use.LookDirection, GameRules.BlockReach);
         _behaviors[session.Inventory.Selected.Item.Value].Use(use.Action,
             new ItemUseContext(_editor, _items, session, target, use.EyePosition, new Breaker(this, session)));

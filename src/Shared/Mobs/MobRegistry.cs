@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Shared.Items;
+using Shared.Blocks;
 
 namespace Shared.Mobs;
 
@@ -28,7 +29,17 @@ public readonly record struct MobDrop(ItemId Item, int Min, int Max);
 /// <param name="Behavior">Поведение по имени (<c>base:hostile_melee</c>, <c>base:passive</c>) — как у предметов.</param>
 /// <param name="Drops">Что роняет, когда погибнет.</param>
 public sealed record MobDefinition(MobId Id, string Name, int Health, float Speed, double Width, double Height, string Behavior,
-    ImmutableArray<MobDrop> Drops);
+    ImmutableArray<MobDrop> Drops)
+{
+    public MobAttack? Attack { get; init; }
+    public MobSpawning? Spawn { get; init; }
+}
+
+/// <summary>Ближняя атака: урон, дальность от глаз до тела игрока и перезарядка в тиках.</summary>
+public sealed record MobAttack(int Damage, float Reach, int CooldownTicks);
+
+/// <summary>Естественное появление: общая группа лимита, свет и необязательный блок под ногами.</summary>
+public sealed record MobSpawning(string Group, int MinLight, int MaxLight, BlockId? Ground = null);
 
 /// <summary>Таблица видов мобов: имя ↔ <see cref="MobId"/>. Как реестры блоков и предметов: заполняется при запуске и замораживается.</summary>
 /// <remarks>Id раздаются по порядку регистрации начиная с 1, поэтому для сохранений и сети годятся только имена.</remarks>
@@ -45,7 +56,7 @@ public sealed class MobRegistry
     public MobId NextId => new((ushort)(_byId.Count + 1));
 
     public MobDefinition Register(string name, int health, float speed, double width, double height, string behavior,
-        ImmutableArray<MobDrop> drops = default)
+        ImmutableArray<MobDrop> drops = default, MobAttack? attack = null, MobSpawning? spawn = null)
     {
         if (IsFrozen)
             throw new InvalidOperationException($"Реестр заморожен, моба '{name}' зарегистрировать нельзя.");
@@ -63,7 +74,16 @@ public sealed class MobRegistry
         if (!ContentNames.IsValid(behavior))
             throw new ArgumentException($"Имя поведения '{behavior}' должно иметь вид 'namespace:name'.", nameof(behavior));
 
-        var definition = new MobDefinition(NextId, name, health, speed, width, height, behavior, drops.IsDefault ? [] : drops);
+        if (attack is not null && (attack.Damage < 1 || !(attack.Reach > 0 && attack.Reach <= 6) || attack.CooldownTicks < 1))
+            throw new ArgumentException("Неверные параметры атаки моба.", nameof(attack));
+        if (spawn is not null && (spawn.Group is not ("hostile" or "passive") || spawn.MinLight < 0
+            || spawn.MaxLight > 15 || spawn.MaxLight < spawn.MinLight))
+            throw new ArgumentException("Неверные правила появления моба.", nameof(spawn));
+        var definition = new MobDefinition(NextId, name, health, speed, width, height, behavior, drops.IsDefault ? [] : drops)
+        {
+            Attack = attack,
+            Spawn = spawn,
+        };
         _byId.Add(definition);
         _byName.Add(name, definition);
         return definition;

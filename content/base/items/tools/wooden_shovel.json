@@ -8,5 +8,6 @@
     "type": "shovel",
     "tier": 1,
     "speed": 2.0
-  }
+  },
+  "damage": 2
 }

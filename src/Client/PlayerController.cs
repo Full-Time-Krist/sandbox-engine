@@ -43,6 +43,9 @@ internal sealed class PlayerController(Camera camera, ChunkMap world, BlockRegis
         EyePosition = Eye(feet);
     }
 
+    /// <summary>Отбрасывание от сервера: дальнейшие движение и столкновения считает обычная физика.</summary>
+    public void Knockback(Vector3 velocity) => _state = _state with { Velocity = velocity, OnGround = false };
+
     /// <summary>Направление взгляда (углы камеры): его клиент шлёт серверу для сохранения.</summary>
     public LookAngles LookAngles
     {

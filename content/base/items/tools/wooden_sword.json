@@ -1,0 +1,8 @@
+{
+  "type": "item",
+  "name": "base:wooden_sword",
+  "maxStackSize": 1,
+  "icon": "wooden_sword",
+  "displayName": "Деревянный меч",
+  "damage": 4
+}

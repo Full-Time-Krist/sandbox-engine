@@ -126,7 +126,16 @@ public sealed record HealthChanged(int Health, int MaxHealth) : ServerMessage;
 
 /// <summary>Игрок погиб: клиент показывает экран смерти, пока игрок не нажмёт «Возродиться» (<see cref="Respawn"/>).</summary>
 /// <param name="Cause">Причина — имя вида <c>base:fall</c>; текст для игрока подбирает клиент.</param>
-public sealed record DeathNotice(string Cause) : ServerMessage;
+public sealed record DeathNotice(string Cause, Mobs.MobId Killer = default) : ServerMessage;
+
+/// <summary>Скорость отбрасывания игрока, заданная сервером; заменяет текущую скорость.</summary>
+public sealed record PlayerKnockback(System.Numerics.Vector3 Velocity) : ServerMessage;
+
+/// <summary>Моб ранен: клиент показывает вспышку.</summary>
+public sealed record EntityHurt(EntityId Entity) : ServerMessage;
+
+/// <summary>Моб погиб: клиент завершает анимацию и убирает его; обычного EntityRemoved за ним нет.</summary>
+public sealed record EntityDied(EntityId Entity) : ServerMessage;
 
 /// <summary>Вид сущности: что клиент рисует.</summary>
 public enum EntityKind : byte

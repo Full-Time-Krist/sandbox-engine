@@ -4,9 +4,26 @@
   "displayName": "Зомби",
   "health": 20,
   "speed": 2.3,
-  "size": { "width": 0.6, "height": 1.95 },
+  "size": {
+    "width": 0.6,
+    "height": 1.95
+  },
   "behavior": "base:hostile_melee",
   "drops": [
-    { "item": "base:bone", "min": 0, "max": 2 }
-  ]
+    {
+      "item": "base:bone",
+      "min": 0,
+      "max": 2
+    }
+  ],
+  "attack": {
+    "damage": 3,
+    "reach": 1.5,
+    "cooldownTicks": 20
+  },
+  "spawn": {
+    "group": "hostile",
+    "minLight": 0,
+    "maxLight": 7
+  }
 }

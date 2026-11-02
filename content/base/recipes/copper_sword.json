@@ -1,0 +1,18 @@
+{
+  "type": "recipe",
+  "name": "base:copper_sword",
+  "result": {
+    "item": "base:copper_sword"
+  },
+  "ingredients": [
+    {
+      "item": "base:copper_ingot",
+      "count": 2
+    },
+    {
+      "item": "base:stick",
+      "count": 1
+    }
+  ],
+  "station": "base:crafting_table"
+}

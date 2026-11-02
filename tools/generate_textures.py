@@ -260,6 +260,14 @@ def tool(kind, material):
                 px[y][x] = base
         for y in range(3, 8):
             px[y][9] = light
+    elif kind == "sword":
+        handle(px, 5)
+        for step in range(8):
+            x, y = 7 + step, 9 - step
+            px[y][x] = light
+            px[y + 1][x] = base
+        for x, y in ((5, 8), (6, 9), (7, 10), (8, 11), (9, 12)):
+            px[y][x] = HANDLE_LIGHT
     else:  # shovel
         handle(px, 8)
         for x, y in ((10, 2), (11, 2), (12, 2), (9, 3), (10, 3), (11, 3), (12, 3), (13, 3), (9, 4), (10, 4), (11, 4), (12, 4),
@@ -287,7 +295,7 @@ def copper_ingot():
 
 
 ITEMS = {f"{material}_{kind}": (lambda kind=kind, material=material: tool(kind, material))
-         for material in MATERIALS for kind in ("pickaxe", "axe", "shovel")}
+         for material in MATERIALS for kind in ("pickaxe", "axe", "shovel", "sword")}
 ITEMS["stick"] = stick
 ITEMS["copper_ingot"] = copper_ingot
 

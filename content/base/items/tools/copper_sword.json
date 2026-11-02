@@ -1,0 +1,8 @@
+{
+  "type": "item",
+  "name": "base:copper_sword",
+  "maxStackSize": 1,
+  "icon": "copper_sword",
+  "displayName": "Медный меч",
+  "damage": 6
+}

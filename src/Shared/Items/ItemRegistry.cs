@@ -48,7 +48,7 @@ public sealed class ItemRegistry
     /// <param name="tool">Свойства инструмента; null — не инструмент.</param>
     /// <param name="spawnsMob">Какого моба ставит (яйцо призыва); по умолчанию — никакого.</param>
     public ItemDefinition Register(string name, int maxStackSize, BlockId? block = null, string? behavior = null, ToolInfo? tool = null,
-        Mobs.MobId spawnsMob = default)
+        Mobs.MobId spawnsMob = default, int damage = 1)
     {
         if (IsFrozen)
             throw new InvalidOperationException($"Реестр заморожен, предмет '{name}' зарегистрировать нельзя.");
@@ -59,6 +59,7 @@ public sealed class ItemRegistry
         if (_byId.Count > ushort.MaxValue)
             throw new InvalidOperationException($"Превышено число типов предметов ({ushort.MaxValue + 1}).");
         ArgumentOutOfRangeException.ThrowIfLessThan(maxStackSize, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(damage, 1);
         if (block is { IsAir: true })
             throw new ArgumentException($"Предмет '{name}' не может ставить воздух.", nameof(block));
 
@@ -72,6 +73,7 @@ public sealed class ItemRegistry
         var definition = new ItemDefinition(new ItemId((ushort)_byId.Count), name, maxStackSize, block, behavior ?? defaultBehavior, tool)
         {
             SpawnsMob = spawnsMob,
+            Damage = damage,
         };
         Add(definition);
         if (block is { } placed)

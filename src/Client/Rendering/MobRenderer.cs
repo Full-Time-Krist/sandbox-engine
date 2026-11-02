@@ -114,7 +114,8 @@ internal sealed class MobRenderer : IDisposable
             var model = _visuals.Model(entity.Mob);
             var position = entity.At(alpha);
             var offset = Matrix4x4.CreateTranslation((position - eye).ToVector3());
-            MobPose.Compute(model, new MobPoseState(entity.YawAt(alpha), entity.HeadTurnAt(alpha), entity.WalkAt(alpha), entity.SwingAt(alpha)),
+            var death = entity.DiedAt is { } died ? (float)((seconds - died) / ClientEntity.DeathSeconds) : 0;
+            MobPose.Compute(model, new MobPoseState(entity.YawAt(alpha), entity.HeadTurnAt(alpha), entity.WalkAt(alpha), entity.SwingAt(alpha), death),
                 _pose);
             var light = ItemEntityRenderer.LightOf(world, position);
             var flash = MobPose.Flash(seconds - entity.HurtAt);
