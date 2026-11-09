@@ -1,6 +1,8 @@
 using Shared.Blocks;
 using Shared.Items;
+using Shared.Mobs;
 using Shared.Quests;
+using Shared;
 using Shared.Voxels;
 
 namespace Api;
@@ -38,6 +40,12 @@ public interface IModEvents
 
     /// <summary>Игрок погиб: его вещи уже выпали на месте смерти, клиенту ушёл экран смерти.</summary>
     void OnPlayerDied(Action<PlayerDied> handler);
+
+    /// <summary>Игрок ранил моба: здоровье уже уменьшено, а при смертельном ударе добыча уже выпала.</summary>
+    void OnMobDamaged(Action<MobDamaged> handler);
+
+    /// <summary>Игрок убил моба: сущность удалена, добыча уже выпала.</summary>
+    void OnMobKilled(Action<MobKilled> handler);
 }
 
 /// <param name="Block">Блок, который был на месте до ломания.</param>
@@ -65,3 +73,11 @@ public readonly record struct PlayerDamaged(IWorld World, IPlayer Player, int Am
 
 /// <param name="Cause">Причина последнего урона — имя вида <c>base:fall</c>.</param>
 public readonly record struct PlayerDied(IWorld World, IPlayer Player, string Cause);
+
+/// <param name="Weapon">Предмет в руке при ударе; <see cref="ItemId.Air"/> для пустой руки.</param>
+/// <param name="Health">Здоровье моба после удара, не меньше нуля.</param>
+public readonly record struct MobDamaged(IWorld World, IPlayer Attacker, MobId Mob, Vector3d Position,
+    ItemId Weapon, int Amount, int Health);
+
+/// <param name="Weapon">Предмет в руке убийцы; <see cref="ItemId.Air"/> для пустой руки.</param>
+public readonly record struct MobKilled(IWorld World, IPlayer Killer, MobId Mob, Vector3d Position, ItemId Weapon);

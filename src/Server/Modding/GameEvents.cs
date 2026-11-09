@@ -24,6 +24,8 @@ internal sealed class GameEvents(Action<string> log)
     private readonly List<(string ModId, Action<ItemPickedUp> Handler)> _itemPickedUp = [];
     private readonly List<(string ModId, Action<PlayerDamaged> Handler)> _playerDamaged = [];
     private readonly List<(string ModId, Action<PlayerDied> Handler)> _playerDied = [];
+    private readonly List<(string ModId, Action<MobDamaged> Handler)> _mobDamaged = [];
+    private readonly List<(string ModId, Action<MobKilled> Handler)> _mobKilled = [];
     private readonly Queue<Action> _pending = new();
 
     /// <summary>Подписки закрыты: моды загружены.</summary>
@@ -42,6 +44,8 @@ internal sealed class GameEvents(Action<string> log)
     public void Raise(ItemPickedUp e) => Enqueue(_itemPickedUp, e, nameof(ItemPickedUp));
     public void Raise(PlayerDamaged e) => Enqueue(_playerDamaged, e, nameof(PlayerDamaged));
     public void Raise(PlayerDied e) => Enqueue(_playerDied, e, nameof(PlayerDied));
+    public void Raise(MobDamaged e) => Enqueue(_mobDamaged, e, nameof(MobDamaged));
+    public void Raise(MobKilled e) => Enqueue(_mobKilled, e, nameof(MobKilled));
 
     /// <summary>Вызывает обработчики всех событий в очереди, включая появившиеся по ходу. Только из потока сервера.</summary>
     public void Dispatch()
@@ -100,5 +104,7 @@ internal sealed class GameEvents(Action<string> log)
         public void OnItemPickedUp(Action<ItemPickedUp> handler) => events.Subscribe(events._itemPickedUp, modId, handler);
         public void OnPlayerDamaged(Action<PlayerDamaged> handler) => events.Subscribe(events._playerDamaged, modId, handler);
         public void OnPlayerDied(Action<PlayerDied> handler) => events.Subscribe(events._playerDied, modId, handler);
+        public void OnMobDamaged(Action<MobDamaged> handler) => events.Subscribe(events._mobDamaged, modId, handler);
+        public void OnMobKilled(Action<MobKilled> handler) => events.Subscribe(events._mobKilled, modId, handler);
     }
 }

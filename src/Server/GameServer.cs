@@ -579,7 +579,8 @@ public sealed class GameServer : IDisposable
                 break;
 
             case AttackEntity attack when session.IsJoined:
-                _combat.Attack(session, attack, _tick, World.Chunks, _registry, _sessions);
+                _combat.Attack(session, attack, _tick, World.Chunks, _registry, _sessions, _editor,
+                    _events.Raise, _events.Raise);
                 break;
 
             case StopBreaking when session.IsJoined:

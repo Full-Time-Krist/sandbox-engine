@@ -6,7 +6,7 @@ namespace ExampleMod;
 
 /// <summary>
 /// Пример мода: светящаяся аметистовая руда (блок и предмет — в <c>content/</c>, текстура — в <c>textures/</c>), волшебная
-/// палочка с поведением на C# (ПКМ — свет и время суток в лог), рецепт и задание (в <c>content/</c>) и четыре обработчика событий. Кроме того, <c>content/overrides/sand.json</c> заменяет ванильный
+/// палочка с поведением на C# (ПКМ — свет и время суток в лог), рецепт, задание и собственный моб (в <c>content/</c>), а также обработчики событий. Кроме того, <c>content/overrides/sand.json</c> заменяет ванильный
 /// песок (<c>"override": true</c>) — новая текстура; для этого мод зависит от <c>base</c> в <c>mod.json</c>.
 /// Игра находит этот класс сама: он единственный реализует <see cref="IMod"/>.
 /// </summary>
@@ -20,6 +20,7 @@ public sealed class ExampleMod : IMod
         var amethystOreItem = context.Items.Get("example_mod:amethyst_ore").Id;
         var wand = context.Items.Get("example_mod:wand").Id;
         var copperIngot = context.Items.Get("base:copper_ingot").Id;
+        var crystalSheep = context.Mobs.Get("example_mod:crystal_sheep").Id;
 
         // Предмет example_mod:wand ссылается на это поведение полем "behavior" в своём JSON.
         context.RegisterItemBehavior("example_mod:wand", new WandBehavior(stone, amethystOre, context.Log));
@@ -47,6 +48,13 @@ public sealed class ExampleMod : IMod
 
         // Погибшему — строка в лог: причина приходит в событии.
         context.Events.OnPlayerDied(e => context.Log($"{e.Player.Name} погиб ({e.Cause}), вещи лежат на месте"));
+
+        // Свой моб задаётся JSON; подписка показывает, кто убил его и каким предметом.
+        context.Events.OnMobKilled(e =>
+        {
+            if (e.Mob == crystalSheep)
+                context.Log($"{e.Killer.Name} добыл аметистовую овцу предметом {context.Items.Get(e.Weapon).Name}");
+        });
 
         // Палочка — каждому вошедшему, у кого её ещё нет.
         context.Events.OnPlayerJoined(e =>

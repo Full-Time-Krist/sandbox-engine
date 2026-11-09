@@ -84,6 +84,13 @@ public sealed class ExampleModTests : IDisposable
         // Задание мода продолжает ванильную цепочку.
         Assert.Equal(["base:wooden_pickaxe"], content.Quests.Get("example_mod:amethyst").Requires);
         Assert.True(File.Exists(Path.Combine(ExampleMod().BlockTextureDirectory, "sand_rippled.png")));
+        // Свой вид моба использует ванильный внешний вид, но свои здоровье, добычу и яйцо призыва.
+        var sheep = content.Mobs.Get("example_mod:crystal_sheep");
+        Assert.Equal(10, sheep.Health);
+        Assert.Contains(sheep.Drops, drop => drop.Item == content.Items.Get("example_mod:amethyst_ore").Id);
+        Assert.Equal(sheep.Id, content.Items.Get("example_mod:crystal_sheep_egg").SpawnsMob);
+        Assert.Equal("base:sheep", content.MobLooks[sheep.Name].Model);
+        Assert.Equal("base:sheep", content.MobLooks[sheep.Name].Texture);
     }
 
     [Fact]

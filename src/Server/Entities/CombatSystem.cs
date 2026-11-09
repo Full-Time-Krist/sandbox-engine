@@ -1,4 +1,5 @@
 using System.Numerics;
+using Api;
 using Shared;
 using Shared.Blocks;
 using Shared.Entities;
@@ -32,7 +33,7 @@ internal sealed class CombatSystem(EntityWorld entities, MobRegistry mobs, ItemR
     }
 
     public bool Attack(ClientSession player, AttackEntity attack, long tick, ChunkMap chunks, BlockRegistry blocks,
-        IEnumerable<ClientSession> sessions)
+        IEnumerable<ClientSession> sessions, IWorld world, Action<MobDamaged> damaged, Action<MobKilled> killed)
     {
         player.Breaking = null;
         if (tick < player.AttackReadyAt || !attack.EyePosition.IsFinite || !float.IsFinite(attack.LookDirection.LengthSquared())
@@ -54,7 +55,10 @@ internal sealed class CombatSystem(EntityWorld entities, MobRegistry mobs, ItemR
         var definition = mobs.Get(entities.Get<Mob>(attack.Entity).Kind);
         var position = entities.Get<Position>(attack.Entity).Value;
         ref var health = ref entities.Get<Health>(attack.Entity);
-        health.Current = Math.Max(0, health.Current - items.Get(player.Inventory.Selected.Item).Damage);
+        var weapon = player.Inventory.Selected.Item;
+        var before = health.Current;
+        health.Current = Math.Max(0, before - items.Get(weapon).Damage);
+        var remaining = health.Current;
         if (health.Current == 0)
         {
             // Убираем из известных до EntitySync: EntityRemoved не должен оборвать анимацию смерти.
@@ -85,6 +89,9 @@ internal sealed class CombatSystem(EntityWorld entities, MobRegistry mobs, ItemR
             if (definition.Behavior == MobAi.PassiveName && entities.Has<Brain>(attack.Entity))
                 MobAi.Panic(entities, attack.Entity, player.PlayerPosition, random);
         }
+        damaged(new MobDamaged(world, player, definition.Id, position, weapon, before - remaining, remaining));
+        if (remaining == 0)
+            killed(new MobKilled(world, player, definition.Id, position, weapon));
         return true;
     }
 

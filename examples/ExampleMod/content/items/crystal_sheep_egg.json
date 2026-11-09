@@ -1,0 +1,8 @@
+{
+  "type": "item",
+  "name": "example_mod:crystal_sheep_egg",
+  "maxStackSize": 64,
+  "spawnsMob": "example_mod:crystal_sheep",
+  "icon": "base:sheep_spawn_egg",
+  "displayName": "Яйцо призыва: аметистовая овца"
+}
