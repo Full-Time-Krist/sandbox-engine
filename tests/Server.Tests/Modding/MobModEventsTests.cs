@@ -50,18 +50,19 @@ public sealed class MobModEventsTests : IDisposable
         var mobFeet = feet + new Vector3d(2, 0, 0);
         var sheep = content.Mobs.Get("base:sheep");
         Assert.True(_server.ModWorld.TrySpawnMob(sheep.Id, mobFeet));
-        var mob = Assert.Single(_server.Entities.Query<Mob, Position>());
+        var mob = Assert.Single((List<EntityId>)[.. _server.Entities.Query<Mob, Position>()]);
         _server.Entities.Remove<Brain>(mob);
         var sword = content.Items.Get("base:copper_sword").Id;
         _server.PlayerInventory(client.PlayerId).Set(0, new ItemStack(sword, 1));
         var eye = feet + new Vector3d(0, PlayerPhysics.EyeHeight, 0);
+        var direction = (mobFeet + new Vector3d(0, 0.6, 0) - eye).ToVector3();
 
         client.Send(new AttackEntity(mob, eye, Vector3.UnitZ));
         _server.Tick();
         Assert.Empty(_damaged);
         Assert.Empty(_killed);
 
-        client.Send(new AttackEntity(mob, eye, Vector3.UnitX));
+        client.Send(new AttackEntity(mob, eye, direction));
         _server.Tick();
         var first = Assert.Single(_damaged);
         Assert.Equal(6, first.Amount);
@@ -74,7 +75,7 @@ public sealed class MobModEventsTests : IDisposable
         TestServers.Tick(_server, CombatSystem.CooldownTicks);
         _server.Entities.Get<Position>(mob).Value = mobFeet;
         _server.Entities.Get<Walk>(mob).Velocity = Vector3.Zero;
-        client.Send(new AttackEntity(mob, eye, Vector3.UnitX));
+        client.Send(new AttackEntity(mob, eye, direction));
         _server.Tick();
 
         Assert.Equal(["damage", "damage", "kill"], _order);

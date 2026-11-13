@@ -31,7 +31,9 @@ internal sealed class ClientApp(
     WindowSettings settings,
     IConnection<ClientMessage, ServerMessage> connection,
     ServerHost? integratedServer,
-    IReadOnlyList<ModInfo> mods)
+    IReadOnlyList<ModInfo> mods,
+    string? backgroundCapture = null,
+    int captureAfterSeconds = 12)
     : Application(settings, GameTime.TicksPerSecond)
 {
     /// <summary>Камера в глазах игрока. Направление взгляда при входе задаёт сервер (<see cref="JoinAccepted.StartLook"/>).</summary>
@@ -493,6 +495,17 @@ internal sealed class ClientApp(
         _hud.DrawToasts(_framebufferSize, deltaTime);
         if (_deathCause != null)
             _hud.DrawDeath(_framebufferSize, _deathCause, MouseFramebufferPosition);
+
+        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds >= captureAfterSeconds
+            && _joined && _inventoryReceived && _world.LoadArea is { } area
+            && _world.Chunks.Count >= area.SortedOffsets().Length)
+        {
+            FrameCapture.SaveBmp(Gl, _framebufferSize.X, _framebufferSize.Y, backgroundCapture);
+            Console.WriteLine($"[Playtest] Кадр сохранён: {backgroundCapture}; чанков {_world.Chunks.Count}");
+            Window.Close();
+        }
+        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds > 45)
+            throw new TimeoutException("Фоновый кадр не готов за 45 секунд.");
     }
 
     /// <summary>

@@ -46,6 +46,7 @@ public abstract class Application : IDisposable
             Title = settings.Title,
             Size = new Vector2D<int>(settings.Width, settings.Height),
             VSync = settings.VSync,
+            IsVisible = settings.IsVisible,
             API = new GraphicsAPI(ContextAPI.OpenGL, ContextProfile.Core, flags, new APIVersion(4, 6)),
         };
 

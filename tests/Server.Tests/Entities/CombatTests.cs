@@ -144,6 +144,33 @@ public sealed class CombatTests : IDisposable
     }
 
     [Fact]
+    public void FullHealthZombie_DiesFromFourCopperSwordHits()
+    {
+        _server.SetGameMode(_client.PlayerId, GameMode.Creative);
+        var mob = Spawn();
+        _server.PlayerInventory(_client.PlayerId).Set(0, new ItemStack(_content.Items.Get("base:copper_sword").Id, 1));
+        _server.Tick();
+        Drain();
+
+        for (var hit = 1; hit <= 4; hit++)
+        {
+            // После отбрасывания возвращаем моба в тот же проверяемый луч; перезарядка и здоровье остаются настоящими.
+            if (hit > 1)
+            {
+                TestServers.Tick(_server, CombatSystem.CooldownTicks);
+                _server.Entities.Get<Position>(mob).Value = Feet + new Vector3d(2, 0, 0);
+                _server.Entities.Get<Walk>(mob).Velocity = Vector3.Zero;
+            }
+            Attack(mob);
+            if (hit < 4)
+                Assert.Equal(20 - 6 * hit, _server.Entities.Get<Health>(mob).Current);
+        }
+
+        Assert.False(_server.Entities.IsAlive(mob));
+        Assert.Single(Drain().OfType<EntityDied>(), died => died.Entity == mob);
+    }
+
+    [Fact]
     public void Sheep_FleesAfterActualHit()
     {
         var mob = Spawn("base:sheep", brain: true);

@@ -19,8 +19,17 @@ var product = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyProductAtt
 var worldName = StringArgument("--world") ?? "world";
 if (worldName.Length == 0 || worldName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || worldName.Trim('.').Length == 0)
     throw new ArgumentException($"Недопустимое имя мира: '{worldName}'");
+var backgroundDir = StringArgument("--background-playtest");
+if (backgroundDir != null)
+{
+    if (!Path.IsPathFullyQualified(backgroundDir))
+        throw new ArgumentException("Для фоновой проверки нужен абсолютный путь каталога.");
+    Directory.CreateDirectory(backgroundDir);
+}
 var savePath = Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), product, "Saves", worldName, "world.db");
+if (backgroundDir != null)
+    savePath = Path.Combine(backgroundDir, "world.db");
 
 // Сид и точка появления действуют только при создании мира, дальше они хранятся в сохранении.
 // Сид: --seed 123, без аргумента — случайный. Точка появления: --spawn 1000000 1000000 — для проверки мира
@@ -40,7 +49,7 @@ if (StringArgument("--mode") is { } modeName)
 // Моды: общая папка %LOCALAPPDATA%\<название игры>\Mods\ (Linux: ~/.local/share/<название игры>/Mods/), включены во всех мирах.
 // --mods ПАПКА подменяет её: так проверки вживую не трогают моды игрока. Общую папку создаём, чтобы её было легко найти.
 var modsDirectory = StringArgument("--mods")
-    ?? Directory.CreateDirectory(Path.Combine(
+    ?? Directory.CreateDirectory(backgroundDir != null ? Path.Combine(backgroundDir, "mods") : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), product, "Mods")).FullName;
 IReadOnlyList<ModInfo> mods = [];
 
@@ -57,7 +66,11 @@ server.Connect(serverConnection);
 using var host = new ServerHost(server);
 host.Start();
 
-using var app = new ClientApp(new WindowSettings { Title = product }, clientConnection, host, mods);
+var captureAfterSeconds = IntArgument("--capture-after", 0) ?? 12;
+if (backgroundDir != null && captureAfterSeconds is < 1 or > 45)
+    throw new ArgumentOutOfRangeException("--capture-after", "Допустимо от 1 до 45 секунд.");
+using var app = new ClientApp(new WindowSettings { Title = product, IsVisible = backgroundDir == null },
+    clientConnection, host, mods, backgroundDir == null ? null : Path.Combine(backgroundDir, "frame.bmp"), captureAfterSeconds);
 app.Run();
 return 0;
 
