@@ -6,8 +6,8 @@
     powershell -ExecutionPolicy Bypass -File tools/background-playtest.ps1 -OutputDirectory D:\temp\my-playtest -NoBuild
     powershell -ExecutionPolicy Bypass -File tools/background-playtest.ps1 -RunCombatTests
 
-Для боевой логики используйте серверные интеграционные тесты: этот прогон проверяет загрузку,
-OpenGL-рендер и сохранение кадра. Он не имитирует действия игрока.
+Обычный прогон проверяет загрузку, OpenGL-рендер и сохранение кадра. -RunCombatTests
+проверяет серверную логику, -CombatScenario выполняет бой в скрытом клиенте.
 #>
 param(
     [string]$OutputDirectory,
@@ -17,6 +17,7 @@ param(
     [ValidateRange(10, 120)][int]$TimeoutSeconds = 60,
     [int]$Seed = 1,
     [switch]$RunCombatTests,
+    [switch]$CombatScenario,
     [switch]$NoBuild
 )
 
@@ -60,6 +61,11 @@ $stderr = Join-Path $runDir 'stderr.log'
 $frame = Join-Path $runDir 'frame.bmp'
 $argumentLine = '--world playtest --mode {0} --seed {1} --capture-after {2} --background-playtest "{3}"' -f
     $Mode, $Seed, $CaptureAfterSeconds, $runDir
+if ($CombatScenario) {
+    if ($Mode -ne 'creative') { throw 'Боевой сценарий начинается в творческом режиме.' }
+    $argumentLine += ' --background-combat'
+    if ($TimeoutSeconds -lt 80) { $TimeoutSeconds = 80 }
+}
 $process = Start-Process -FilePath $exe -ArgumentList $argumentLine -WorkingDirectory $runDir `
     -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
 
@@ -74,6 +80,9 @@ $exitCode = [int]$process.ExitCode
 if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $frame)) {
     $errorText = if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr -Raw -Encoding UTF8 } else { '' }
     throw "Фоновая проверка не создала кадр (код $exitCode): $errorText"
+}
+if ($CombatScenario -and -not (Select-String -LiteralPath $stdout -Pattern '\[Playtest\] Зомби погиб' -Quiet)) {
+    throw "Бой не подтверждён сообщением клиента: $stdout"
 }
 
 $header = New-Object byte[] 54

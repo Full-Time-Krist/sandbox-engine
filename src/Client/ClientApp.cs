@@ -33,7 +33,8 @@ internal sealed class ClientApp(
     ServerHost? integratedServer,
     IReadOnlyList<ModInfo> mods,
     string? backgroundCapture = null,
-    int captureAfterSeconds = 12)
+    int captureAfterSeconds = 12,
+    bool backgroundCombat = false)
     : Application(settings, GameTime.TicksPerSecond)
 {
     /// <summary>Камера в глазах игрока. Направление взгляда при входе задаёт сервер (<see cref="JoinAccepted.StartLook"/>).</summary>
@@ -148,6 +149,13 @@ internal sealed class ClientApp(
     private Shared.Entities.EntityId _mobTargetId;
     private readonly ButtonRepeat _attackRepeat = new(0.5);
     private IReadOnlyDictionary<string, string> _mobDisplayNames = null!;
+    private int _combatStep;
+    private int _spawnDirection;
+    private double _combatStepAt;
+    private double _nextCombatAttack;
+    private Shared.Entities.EntityId _combatMob;
+    private bool _combatMobDied;
+    private int _combatAttacks;
 
     protected override void OnLoad()
     {
@@ -403,6 +411,8 @@ internal sealed class ClientApp(
                     break;
 
                 default:
+                    if (backgroundCombat && message is EntityDied died && died.Entity == _combatMob)
+                        _combatMobDied = true;
                     if (!_entities.Apply(message, _clock.Elapsed.TotalSeconds))
                         Console.WriteLine($"[Client] Неизвестное сообщение {message.GetType().Name}");
                     break;
@@ -434,6 +444,8 @@ internal sealed class ClientApp(
 
         var actionsAllowed = HandleFrameInput();
         _controller.UpdateEye(alpha);
+        if (backgroundCombat)
+            RunBackgroundCombat();
         var eye = _controller.EyePosition;
         _target = VoxelRaycast.Cast(_world.Chunks, _registry, eye, _camera.Forward, GameRules.BlockReach);
         // Моб ближе блока закрывает его собой: выделен моб, блок за ним не выделяется и не ломается.
@@ -496,7 +508,8 @@ internal sealed class ClientApp(
         if (_deathCause != null)
             _hud.DrawDeath(_framebufferSize, _deathCause, MouseFramebufferPosition);
 
-        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds >= captureAfterSeconds
+        if (backgroundCapture != null && (!backgroundCombat || _combatMobDied && _clock.Elapsed.TotalSeconds >= _combatStepAt + 0.25)
+            && _clock.Elapsed.TotalSeconds >= captureAfterSeconds
             && _joined && _inventoryReceived && _world.LoadArea is { } area
             && _world.Chunks.Count >= area.SortedOffsets().Length)
         {
@@ -504,8 +517,87 @@ internal sealed class ClientApp(
             Console.WriteLine($"[Playtest] Кадр сохранён: {backgroundCapture}; чанков {_world.Chunks.Count}");
             Window.Close();
         }
-        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds > 45)
-            throw new TimeoutException("Фоновый кадр не готов за 45 секунд.");
+        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds > (backgroundCombat ? 70 : 45))
+            throw new TimeoutException(backgroundCombat ? "Фоновый бой не завершился за 70 секунд." : "Фоновый кадр не готов за 45 секунд.");
+    }
+
+    /// <summary>Проверка боя через обычные сообщения клиента; не использует ввод или фокус рабочего стола.</summary>
+    private void RunBackgroundCombat()
+    {
+        var now = _clock.Elapsed.TotalSeconds;
+        if (now < captureAfterSeconds || !_joined || !_inventoryReceived || _world.LoadArea is not { } area
+            || _world.Chunks.Count < area.SortedOffsets().Length)
+            return;
+
+        var egg = _items.Get("base:zombie_spawn_egg").Id;
+        var sword = _items.Get("base:copper_sword").Id;
+        switch (_combatStep)
+        {
+            case 0:
+                connection.Send(new CreativeGiveItem(egg));
+                _combatStep = 1;
+                break;
+            case 1 when _inventory[0].Item == egg:
+                TryPlaceBackgroundZombie(now);
+                break;
+            case 2:
+                var zombie = _entities.All.FirstOrDefault(pair => pair.Value.Kind == EntityKind.Mob
+                    && pair.Value.Mob == _mobs.Get("base:zombie").Id && pair.Value.DiedAt == null
+                    && Vector3d.Distance(pair.Value.Current, _controller.Position) <= 4);
+                if (zombie.Value != null)
+                {
+                    _combatMob = zombie.Key;
+                    connection.Send(new CreativeGiveItem(sword));
+                    _combatStep = 3;
+                    Console.WriteLine($"[Playtest] Зомби появился: {_combatMob}");
+                }
+                else if (now - _combatStepAt > 1.5)
+                    _combatStep = 1;
+                break;
+            case 3 when _inventory[1].Item == sword:
+                SelectSlot(1);
+                connection.Send(new SetGameMode(GameMode.Survival));
+                _combatStep = 4;
+                _combatStepAt = now;
+                break;
+            case 4 when _mode == GameMode.Survival && _entities.TryGet(_combatMob, out var mob):
+                var aim = (mob.Current + new Vector3d(0, 0.9, 0) - _controller.EyePosition).ToVector3();
+                _controller.LookAngles = new LookAngles(MathF.Atan2(aim.X, -aim.Z),
+                    MathF.Atan2(aim.Y, new Vector2(aim.X, aim.Z).Length()));
+                if (now >= _nextCombatAttack && _entities.RaycastMob(_mobs, _controller.EyePosition,
+                        _camera.Forward, GameRules.EntityReach, 1) is { Entity: var target } && target == _combatMob)
+                {
+                    connection.Send(new AttackEntity(_combatMob, _controller.EyePosition, _camera.Forward));
+                    _nextCombatAttack = now + 0.6;
+                    Console.WriteLine($"[Playtest] Удар по зомби #{++_combatAttacks}");
+                }
+                break;
+        }
+        if (_combatMobDied && _combatStep != 5)
+        {
+            _combatStep = 5;
+            _combatStepAt = now;
+            Console.WriteLine($"[Playtest] Зомби погиб после {_combatAttacks} попыток удара");
+        }
+    }
+
+    private void TryPlaceBackgroundZombie(double now)
+    {
+        for (var offset = 0; offset < 16; offset++)
+        {
+            var direction = (_spawnDirection + offset) % 16;
+            _controller.LookAngles = new LookAngles(direction * MathF.Tau / 16, -0.7f);
+            if (VoxelRaycast.Cast(_world.Chunks, _registry, _controller.EyePosition, _camera.Forward,
+                    GameRules.BlockReach) is not { Normal.Y: 1, Distance: >= 1.3f and <= 3.2f })
+                continue;
+            connection.Send(new UseItem(ItemAction.Secondary, _controller.EyePosition, _camera.Forward));
+            _spawnDirection = direction + 1;
+            _combatStep = 2;
+            _combatStepAt = now;
+            Console.WriteLine($"[Playtest] Попытка поставить зомби: направление {direction}");
+            return;
+        }
+        throw new InvalidOperationException("Рядом с игроком не найдена площадка для фонового боя.");
     }
 
     /// <summary>
