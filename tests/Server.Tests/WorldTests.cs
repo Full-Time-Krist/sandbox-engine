@@ -38,6 +38,7 @@ public sealed class WorldTests : IDisposable
     [Fact]
     public void NewWorld_IsEmpty_UntilRequested()
     {
+        Assert.Equal(WorldGeneration.Legacy, _world.GenerationVersion);
         Assert.Equal(0, _world.Chunks.Count);
         Assert.Equal(0, _world.GeneratingCount);
     }

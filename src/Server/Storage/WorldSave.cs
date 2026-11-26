@@ -13,7 +13,9 @@ namespace Server.Storage;
 
 /// <summary>Неизменные свойства мира, которые записываются при его создании.</summary>
 /// <param name="DefaultMode">Режим нового игрока в этом мире (<c>--mode</c> при создании).</param>
-internal sealed record WorldInfo(int Seed, Vector3d SpawnPosition, GameMode DefaultMode = GameMode.Survival);
+/// <param name="GenerationVersion">Алгоритм генерации ещё не созданных чанков.</param>
+internal sealed record WorldInfo(int Seed, Vector3d SpawnPosition, GameMode DefaultMode = GameMode.Survival,
+    int GenerationVersion = WorldGeneration.Legacy);
 
 /// <summary>Игрок в сохранении.</summary>
 /// <param name="Mode">Режим; null — не записан (игрок из сохранения версии 1), тогда берётся режим мира по умолчанию.</param>
@@ -24,7 +26,7 @@ internal sealed record SavedPlayer(Vector3d Position, LookAngles Look, GameMode?
     QuestBook Quests, int? Health = null);
 
 /// <summary>
-/// Сохранение мира: один файл SQLite. Таблицы <c>meta</c> (версия формата, сид, точка появления, режим по умолчанию),
+/// Сохранение мира: один файл SQLite. Таблицы <c>meta</c> (версия формата, сид, точка появления, режим и версия генерации),
 /// <c>block_names</c> и <c>item_names</c> (номер блока или предмета в сохранении → имя, см. <see cref="NameIdMap"/>),
 /// <c>chunks</c> (позиция → сжатые блоки в формате <see cref="ChunkCodec"/>), <c>entities</c> (позиция чанка → его
 /// сущности в формате <see cref="EntityCodec"/>; чанка без сущностей в ней нет) и <c>players</c> (имя → позиция,
@@ -55,8 +57,10 @@ internal sealed class WorldSave : IDisposable
     /// Версия 3 (шаг 6.5): у игрока задания.
     /// Версия 4 (шаг 7.4): таблица <c>entities</c> — предметы на земле.
     /// Версия 5 (шаг 7.5): у игрока здоровье.
+    /// Версия 6 (шаг 9.5): моб в записях сущностей.
+    /// Версия 7 (шаг 10.1): версия генерации в meta; старые миры получают алгоритм 1.
     /// </summary>
-    public const int FormatVersion = 6;
+    public const int FormatVersion = 7;
 
     /// <summary>
     /// Столбцы игрока, появившиеся в версии 2. Новая база создаётся сразу с ними, у базы версии 1 их добавляет
@@ -150,8 +154,13 @@ internal sealed class WorldSave : IDisposable
                     UpgradeFrom3();
                 if (version <= 4)
                     UpgradeFrom4();
-                // Формат 6 добавляет вид mob в самодостаточные записи сущностей; таблицы прежние.
-                Execute(_writeConnection, "UPDATE meta SET value = 6 WHERE key = 'format_version';");
+                if (version <= 5)
+                {
+                    // Формат 6 добавил вид mob в самодостаточные записи сущностей; таблицы прежние.
+                    Execute(_writeConnection, "UPDATE meta SET value = 6 WHERE key = 'format_version';");
+                }
+                if (version <= 6)
+                    UpgradeFrom6();
                 UpgradedFrom = (int)version;
             }
             if (version != null)
@@ -191,6 +200,8 @@ internal sealed class WorldSave : IDisposable
     {
         if (Info != null)
             throw new InvalidOperationException("Мир уже создан");
+        if (info.GenerationVersion != WorldGeneration.Current)
+            throw new ArgumentOutOfRangeException(nameof(info), "Неподдерживаемая версия генерации нового мира.");
 
         // Своё соединение: соединение записи уже принадлежит потоку записи, а SQLite-соединение — одному потоку за раз.
         using var connection = OpenConnection();
@@ -201,6 +212,7 @@ internal sealed class WorldSave : IDisposable
         WriteMeta("spawn_y", info.SpawnPosition.Y);
         WriteMeta("spawn_z", info.SpawnPosition.Z);
         WriteMeta("default_mode", info.DefaultMode.ToName());
+        WriteMeta("generation_version", info.GenerationVersion);
         transaction.Commit();
         Info = info;
 
@@ -650,7 +662,10 @@ internal sealed class WorldSave : IDisposable
         var mode = GameMode.Survival;
         if (ReadMeta(_writeConnection, "default_mode") is { } storedMode && !GameModes.TryParse(storedMode as string, out mode))
             throw new InvalidDataException($"В сохранении неизвестный режим по умолчанию '{storedMode}'.");
-        return new WorldInfo(Convert.ToInt32(Required("seed")), spawn, mode);
+        var generationVersion = Convert.ToInt32(Required("generation_version"));
+        if (generationVersion != WorldGeneration.Legacy)
+            throw new InvalidDataException($"В сохранении неподдерживаемая версия генерации: {generationVersion}.");
+        return new WorldInfo(Convert.ToInt32(Required("seed")), spawn, mode, generationVersion);
     }
 
     /// <summary>
@@ -684,6 +699,15 @@ internal sealed class WorldSave : IDisposable
         using var transaction = _writeConnection.BeginTransaction();
         Execute(_writeConnection, $"ALTER TABLE players ADD COLUMN {PlayerColumnAddedIn5};");
         Execute(_writeConnection, "UPDATE meta SET value = 5 WHERE key = 'format_version';");
+        transaction.Commit();
+    }
+
+    /// <summary>Обновляет формат 6 до 7: старый мир всегда сохраняет прежний алгоритм генерации.</summary>
+    private void UpgradeFrom6()
+    {
+        using var transaction = _writeConnection.BeginTransaction();
+        Execute(_writeConnection, "INSERT OR REPLACE INTO meta (key, value) VALUES ('generation_version', 1);");
+        Execute(_writeConnection, "UPDATE meta SET value = 7 WHERE key = 'format_version';");
         transaction.Commit();
     }
 

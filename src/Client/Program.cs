@@ -70,11 +70,13 @@ var captureAfterSeconds = IntArgument("--capture-after", 0) ?? 12;
 if (backgroundDir != null && captureAfterSeconds is < 1 or > 45)
     throw new ArgumentOutOfRangeException("--capture-after", "Допустимо от 1 до 45 секунд.");
 var backgroundCombat = args.Contains("--background-combat");
-if (backgroundCombat && (backgroundDir == null || defaultMode != GameMode.Creative))
-    throw new ArgumentException("Фоновый бой требует --background-playtest и --mode creative.");
+var backgroundStage9 = args.Contains("--background-stage9");
+if ((backgroundCombat || backgroundStage9) && (backgroundDir == null || defaultMode != GameMode.Creative)
+    || backgroundCombat && backgroundStage9)
+    throw new ArgumentException("Фоновый сценарий требует --background-playtest и --mode creative; выбери один сценарий.");
 using var app = new ClientApp(new WindowSettings { Title = product, IsVisible = backgroundDir == null },
     clientConnection, host, mods, backgroundDir == null ? null : Path.Combine(backgroundDir, "frame.bmp"), captureAfterSeconds,
-    backgroundCombat);
+    backgroundCombat, backgroundStage9);
 app.Run();
 return 0;
 

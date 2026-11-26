@@ -250,8 +250,8 @@ public sealed class GameServer : IDisposable
     {
         var mode = World.DefaultMode.ToName();
         Console.WriteLine(isNew
-            ? $"[Server] Создан новый мир (сид {World.Seed}, режим {mode}): {_save!.Path}"
-            : $"[Server] Загружен мир (сид {World.Seed}, режим {mode}): {_save!.Path}");
+            ? $"[Server] Создан новый мир (сид {World.Seed}, режим {mode}, генератор {World.GenerationVersion}): {_save!.Path}"
+            : $"[Server] Загружен мир (сид {World.Seed}, режим {mode}, генератор {World.GenerationVersion}): {_save!.Path}");
         if (isNew)
             return;
 

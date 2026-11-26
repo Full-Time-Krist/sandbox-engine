@@ -28,7 +28,7 @@ public sealed class World : IDisposable
     /// </summary>
     public const int MaxGenerating = 64;
 
-    private readonly TerrainGenerator _terrain;
+    private readonly IWorldGenerator _terrain;
     private readonly NaturalSky _sky;
     private readonly WorldSave? _save;
     private readonly ChunkGenerator _generator;
@@ -55,6 +55,9 @@ public sealed class World : IDisposable
     public LightEngine Light { get; }
 
     public int Seed { get; }
+
+    /// <summary>Алгоритм для ещё не созданных чанков этого мира; записан в сохранении.</summary>
+    internal int GenerationVersion { get; }
 
     /// <summary>Точка появления — ноги игрока на поверхности (по умолчанию над началом координат).</summary>
     public Vector3d SpawnPosition { get; }
@@ -85,27 +88,32 @@ public sealed class World : IDisposable
     /// <param name="spawnColumn">Столбец, над которым появляется игрок. Для проверок вдали от центра мира.</param>
     /// <param name="save">Сохранение; null — мир живёт только в памяти (тесты).</param>
     /// <param name="defaultMode">Режим нового игрока в новом мире; у мира из сохранения он свой.</param>
+    /// <param name="generationVersion">Версия генератора только для мира без сохранения в тестах.</param>
     internal World(BlockRegistry registry, BaseBlocks blocks, int seed, int generatorThreads, (int X, int Z) spawnColumn = default, WorldSave? save = null,
-        GameMode defaultMode = GameMode.Survival)
+        GameMode defaultMode = GameMode.Survival, int? generationVersion = null)
     {
+        if (generationVersion != null && save != null)
+            throw new ArgumentException("Версию генератора можно задать только миру без сохранения.", nameof(generationVersion));
         _save = save;
         if (save?.Info is { } info)
         {
             Seed = info.Seed;
-            _terrain = new TerrainGenerator(blocks, Seed);
+            GenerationVersion = info.GenerationVersion;
+            _terrain = WorldGeneration.Create(blocks, Seed, GenerationVersion);
             SpawnPosition = info.SpawnPosition;
             DefaultMode = info.DefaultMode;
         }
         else
         {
             Seed = seed;
-            _terrain = new TerrainGenerator(blocks, Seed);
+            GenerationVersion = generationVersion ?? WorldGeneration.Current;
+            _terrain = WorldGeneration.Create(blocks, Seed, GenerationVersion);
             // Позиция игрока — точка ног: стоит на верхнем блоке столбца. Тело (0,6) в середине столбца
             // не задевает соседние, даже если они выше. Столбец с деревом обходим: появились бы в стволе или листве.
             var (sx, sz) = _terrain.SpawnColumnNear(spawnColumn.X, spawnColumn.Z);
             SpawnPosition = new Vector3d(sx + 0.5, _terrain.SurfaceHeight(sx, sz), sz + 0.5);
             DefaultMode = defaultMode;
-            save?.Initialize(new WorldInfo(Seed, SpawnPosition, DefaultMode));
+            save?.Initialize(new WorldInfo(Seed, SpawnPosition, DefaultMode, GenerationVersion));
         }
 
         // Над незагруженными чанками солнце светит по естественному рельефу: построек там без чанка не видно.

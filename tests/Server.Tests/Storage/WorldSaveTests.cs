@@ -60,6 +60,40 @@ public sealed class WorldSaveTests : IDisposable
 
         using var reopened = Open();
         Assert.Equal(Info, reopened.Info);
+        Assert.Equal(1L, Execute("SELECT value FROM meta WHERE key = 'generation_version'"));
+    }
+
+    [Fact]
+    public void Version6Save_UsesLegacyGeneration_AndKeepsChunks()
+    {
+        var position = new ChunkPos(1, 0, -2);
+        var chunk = MixedChunk(position, _registry, "base:stone", "base:dirt");
+        using (var save = Open())
+        {
+            save.Initialize(Info);
+            save.SaveChunk(chunk);
+        }
+        Overwrite("DELETE FROM meta WHERE key = 'generation_version'");
+        Overwrite("UPDATE meta SET value = 6 WHERE key = 'format_version'");
+
+        using (var upgraded = Open())
+        {
+            Assert.Equal(6, upgraded.UpgradedFrom);
+            Assert.Equal(WorldGeneration.Legacy, upgraded.Info!.GenerationVersion);
+            Assert.True(chunk.Blocks.SequenceEqual(Load(upgraded, position).Blocks));
+        }
+        Assert.Equal(1L, Execute("SELECT value FROM meta WHERE key = 'generation_version'"));
+        Assert.Equal((long)WorldSave.FormatVersion, Execute("SELECT value FROM meta WHERE key = 'format_version'"));
+    }
+
+    [Fact]
+    public void UnsupportedGenerationVersion_IsRefused()
+    {
+        using (var save = Open())
+            save.Initialize(Info);
+        Overwrite("UPDATE meta SET value = 2 WHERE key = 'generation_version'");
+
+        Assert.Throws<InvalidDataException>(() => Open());
     }
 
     [Fact]

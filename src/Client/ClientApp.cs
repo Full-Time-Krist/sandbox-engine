@@ -34,7 +34,8 @@ internal sealed class ClientApp(
     IReadOnlyList<ModInfo> mods,
     string? backgroundCapture = null,
     int captureAfterSeconds = 12,
-    bool backgroundCombat = false)
+    bool backgroundCombat = false,
+    bool backgroundStage9 = false)
     : Application(settings, GameTime.TicksPerSecond)
 {
     /// <summary>Камера в глазах игрока. Направление взгляда при входе задаёт сервер (<see cref="JoinAccepted.StartLook"/>).</summary>
@@ -156,6 +157,13 @@ internal sealed class ClientApp(
     private Shared.Entities.EntityId _combatMob;
     private bool _combatMobDied;
     private int _combatAttacks;
+    private int _stage9Step;
+    private Shared.Entities.EntityId _stage9Sheep;
+    private bool _stage9SheepDied;
+    private bool _stage9TorchPlaced;
+    private double _stage9StepAt;
+    private double _nextSheepAttack;
+    private int _sheepAttacks;
 
     protected override void OnLoad()
     {
@@ -352,6 +360,8 @@ internal sealed class ClientApp(
 
                 case BlockChanged changed:
                     _world.SetBlock(changed.Position, changed.Block);
+                    if (backgroundStage9 && changed.Block == _registry.Get("base:torch").Id)
+                        _stage9TorchPlaced = true;
                     break;
 
                 case ChunkLightChanged light:
@@ -411,8 +421,13 @@ internal sealed class ClientApp(
                     break;
 
                 default:
-                    if (backgroundCombat && message is EntityDied died && died.Entity == _combatMob)
-                        _combatMobDied = true;
+                    if (message is EntityDied died)
+                    {
+                        if ((backgroundCombat || backgroundStage9) && died.Entity == _combatMob)
+                            _combatMobDied = true;
+                        if (backgroundStage9 && died.Entity == _stage9Sheep)
+                            _stage9SheepDied = true;
+                    }
                     if (!_entities.Apply(message, _clock.Elapsed.TotalSeconds))
                         Console.WriteLine($"[Client] Неизвестное сообщение {message.GetType().Name}");
                     break;
@@ -444,7 +459,9 @@ internal sealed class ClientApp(
 
         var actionsAllowed = HandleFrameInput();
         _controller.UpdateEye(alpha);
-        if (backgroundCombat)
+        if (backgroundStage9)
+            RunBackgroundStage9();
+        else if (backgroundCombat)
             RunBackgroundCombat();
         var eye = _controller.EyePosition;
         _target = VoxelRaycast.Cast(_world.Chunks, _registry, eye, _camera.Forward, GameRules.BlockReach);
@@ -508,7 +525,27 @@ internal sealed class ClientApp(
         if (_deathCause != null)
             _hud.DrawDeath(_framebufferSize, _deathCause, MouseFramebufferPosition);
 
-        if (backgroundCapture != null && (!backgroundCombat || _combatMobDied && _clock.Elapsed.TotalSeconds >= _combatStepAt + 0.25)
+        if (backgroundStage9 && backgroundCapture != null && _stage9Step == 4
+            && _clock.Elapsed.TotalSeconds >= _stage9StepAt + 0.25
+            && _entities.All.Any(pair => pair.Value.Kind == EntityKind.Item
+                && pair.Value.Item.Item == _items.Get("base:wool").Id))
+        {
+            FrameCapture.SaveBmp(Gl, _framebufferSize.X, _framebufferSize.Y,
+                Path.Combine(Path.GetDirectoryName(backgroundCapture)!, "day.bmp"));
+            Console.WriteLine("[Playtest] День: овца погибла, шерсть видна на земле");
+            _stage9Step = 5;
+        }
+        if (backgroundStage9 && backgroundCapture != null && _stage9Step == 7 && _stage9TorchPlaced
+            && _clock.Elapsed.TotalSeconds >= _stage9StepAt + 0.3)
+        {
+            FrameCapture.SaveBmp(Gl, _framebufferSize.X, _framebufferSize.Y,
+                Path.Combine(Path.GetDirectoryName(backgroundCapture)!, "night.bmp"));
+            Console.WriteLine($"[Playtest] Ночь: факел установлен; {DayCycle.Describe(_worldClock.Now)}");
+            _stage9Step = 8;
+        }
+
+        if (backgroundCapture != null && (!(backgroundCombat || backgroundStage9)
+            || _combatMobDied && _clock.Elapsed.TotalSeconds >= _combatStepAt + 0.25)
             && _clock.Elapsed.TotalSeconds >= captureAfterSeconds
             && _joined && _inventoryReceived && _world.LoadArea is { } area
             && _world.Chunks.Count >= area.SortedOffsets().Length)
@@ -517,8 +554,8 @@ internal sealed class ClientApp(
             Console.WriteLine($"[Playtest] Кадр сохранён: {backgroundCapture}; чанков {_world.Chunks.Count}");
             Window.Close();
         }
-        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds > (backgroundCombat ? 70 : 45))
-            throw new TimeoutException(backgroundCombat ? "Фоновый бой не завершился за 70 секунд." : "Фоновый кадр не готов за 45 секунд.");
+        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds > (backgroundStage9 ? 110 : backgroundCombat ? 70 : 45))
+            throw new TimeoutException("Фоновый сценарий не завершился вовремя.");
     }
 
     /// <summary>Проверка боя через обычные сообщения клиента; не использует ввод или фокус рабочего стола.</summary>
@@ -537,7 +574,7 @@ internal sealed class ClientApp(
                 connection.Send(new CreativeGiveItem(egg));
                 _combatStep = 1;
                 break;
-            case 1 when _inventory[0].Item == egg:
+            case 1 when _inventory.Selected.Item == egg:
                 TryPlaceBackgroundZombie(now);
                 break;
             case 2:
@@ -547,7 +584,8 @@ internal sealed class ClientApp(
                 if (zombie.Value != null)
                 {
                     _combatMob = zombie.Key;
-                    connection.Send(new CreativeGiveItem(sword));
+                    if (!backgroundStage9)
+                        connection.Send(new CreativeGiveItem(sword));
                     _combatStep = 3;
                     Console.WriteLine($"[Playtest] Зомби появился: {_combatMob}");
                 }
@@ -581,7 +619,110 @@ internal sealed class ClientApp(
         }
     }
 
+    /// <summary>День, добыча, ночь и факел в одном временном мире перед боем с зомби.</summary>
+    private void RunBackgroundStage9()
+    {
+        var now = _clock.Elapsed.TotalSeconds;
+        if (now < captureAfterSeconds || !_joined || !_inventoryReceived || _world.LoadArea is not { } area
+            || _world.Chunks.Count < area.SortedOffsets().Length)
+            return;
+
+        var sheepEgg = _items.Get("base:sheep_spawn_egg").Id;
+        var sword = _items.Get("base:copper_sword").Id;
+        var torch = _items.Get("base:torch").Id;
+        var zombieEgg = _items.Get("base:zombie_spawn_egg").Id;
+        switch (_stage9Step)
+        {
+            case 0:
+                if (!DayCycle.IsDay(_worldClock.Now))
+                    throw new InvalidOperationException("Итоговый сценарий должен начаться днём.");
+                connection.Send(new CreativeGiveItem(sheepEgg));
+                connection.Send(new CreativeGiveItem(sword));
+                connection.Send(new CreativeGiveItem(torch));
+                _stage9Step = 1;
+                break;
+            case 1 when _inventory[0].Item == sheepEgg && _inventory[1].Item == sword && _inventory[2].Item == torch:
+                SelectSlot(0);
+                if (TryUseOnNearbyGround(now, "овцу"))
+                    _stage9Step = 2;
+                break;
+            case 2:
+                var sheep = _entities.All.FirstOrDefault(pair => pair.Value.Kind == EntityKind.Mob
+                    && pair.Value.Mob == _mobs.Get("base:sheep").Id && pair.Value.DiedAt == null
+                    && Vector3d.Distance(pair.Value.Current, _controller.Position) <= 4);
+                if (sheep.Value != null)
+                {
+                    _stage9Sheep = sheep.Key;
+                    SelectSlot(1);
+                    connection.Send(new SetGameMode(GameMode.Survival));
+                    _stage9Step = 3;
+                    Console.WriteLine($"[Playtest] День: овца появилась, {_stage9Sheep}");
+                }
+                else if (now - _combatStepAt > 1.5)
+                    _stage9Step = 1;
+                break;
+            case 3:
+                if (_stage9SheepDied)
+                {
+                    _stage9Step = 4;
+                    _stage9StepAt = now;
+                    Console.WriteLine($"[Playtest] Овца погибла после {_sheepAttacks} попыток удара");
+                    break;
+                }
+                if (_mode != GameMode.Survival || !_entities.TryGet(_stage9Sheep, out var mob))
+                    break;
+                var aim = (mob.Current + new Vector3d(0, 0.6, 0) - _controller.EyePosition).ToVector3();
+                _controller.LookAngles = new LookAngles(MathF.Atan2(aim.X, -aim.Z),
+                    MathF.Atan2(aim.Y, new Vector2(aim.X, aim.Z).Length()));
+                if (now >= _nextSheepAttack && _entities.RaycastMob(_mobs, _controller.EyePosition,
+                        _camera.Forward, GameRules.EntityReach, 1) is { Entity: var target } && target == _stage9Sheep)
+                {
+                    connection.Send(new AttackEntity(_stage9Sheep, _controller.EyePosition, _camera.Forward));
+                    _nextSheepAttack = now + 0.6;
+                    Console.WriteLine($"[Playtest] Удар по овце #{++_sheepAttacks}");
+                }
+                break;
+            case 5:
+                for (var hour = 0; hour < 18; hour++)
+                    connection.Send(new AdvanceTime());
+                connection.Send(new SetGameMode(GameMode.Creative));
+                _stage9Step = 6;
+                break;
+            case 6 when _mode == GameMode.Creative && !DayCycle.IsDay(_worldClock.Now):
+                SelectSlot(2);
+                if (TryUseOnNearbyGround(now, "факел"))
+                {
+                    _stage9Step = 7;
+                    _stage9StepAt = now;
+                }
+                break;
+            case 7 when !_stage9TorchPlaced && now - _stage9StepAt > 1.5:
+                _stage9Step = 6;
+                break;
+            case 8:
+                connection.Send(new CreativeGiveItem(zombieEgg));
+                _stage9Step = 9;
+                break;
+            case 9 when _inventory[3].Item == zombieEgg:
+                SelectSlot(3);
+                _combatStep = 1;
+                _combatAttacks = 0;
+                _nextCombatAttack = 0;
+                _stage9Step = 10;
+                break;
+            case 10:
+                RunBackgroundCombat();
+                break;
+        }
+    }
+
     private void TryPlaceBackgroundZombie(double now)
+    {
+        if (TryUseOnNearbyGround(now, "зомби"))
+            _combatStep = 2;
+    }
+
+    private bool TryUseOnNearbyGround(double now, string what)
     {
         for (var offset = 0; offset < 16; offset++)
         {
@@ -592,12 +733,11 @@ internal sealed class ClientApp(
                 continue;
             connection.Send(new UseItem(ItemAction.Secondary, _controller.EyePosition, _camera.Forward));
             _spawnDirection = direction + 1;
-            _combatStep = 2;
             _combatStepAt = now;
-            Console.WriteLine($"[Playtest] Попытка поставить зомби: направление {direction}");
-            return;
+            Console.WriteLine($"[Playtest] Попытка поставить {what}: направление {direction}");
+            return true;
         }
-        throw new InvalidOperationException("Рядом с игроком не найдена площадка для фонового боя.");
+        throw new InvalidOperationException($"Рядом с игроком не найдена площадка для {what}.");
     }
 
     /// <summary>

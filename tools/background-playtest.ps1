@@ -7,7 +7,8 @@
     powershell -ExecutionPolicy Bypass -File tools/background-playtest.ps1 -RunCombatTests
 
 Обычный прогон проверяет загрузку, OpenGL-рендер и сохранение кадра. -RunCombatTests
-проверяет серверную логику, -CombatScenario выполняет бой в скрытом клиенте.
+проверяет серверную логику, -CombatScenario выполняет бой в скрытом клиенте,
+-Stage9Scenario проходит день, ночь и бой в одном временном мире.
 #>
 param(
     [string]$OutputDirectory,
@@ -18,6 +19,7 @@ param(
     [int]$Seed = 1,
     [switch]$RunCombatTests,
     [switch]$CombatScenario,
+    [switch]$Stage9Scenario,
     [switch]$NoBuild
 )
 
@@ -61,10 +63,12 @@ $stderr = Join-Path $runDir 'stderr.log'
 $frame = Join-Path $runDir 'frame.bmp'
 $argumentLine = '--world playtest --mode {0} --seed {1} --capture-after {2} --background-playtest "{3}"' -f
     $Mode, $Seed, $CaptureAfterSeconds, $runDir
-if ($CombatScenario) {
+if ($CombatScenario -or $Stage9Scenario) {
     if ($Mode -ne 'creative') { throw 'Боевой сценарий начинается в творческом режиме.' }
-    $argumentLine += ' --background-combat'
-    if ($TimeoutSeconds -lt 80) { $TimeoutSeconds = 80 }
+    if ($CombatScenario -and $Stage9Scenario) { throw 'Выберите только один сценарий.' }
+    $argumentLine += $(if ($Stage9Scenario) { ' --background-stage9' } else { ' --background-combat' })
+    $minimumTimeout = if ($Stage9Scenario) { 120 } else { 80 }
+    if ($TimeoutSeconds -lt $minimumTimeout) { $TimeoutSeconds = $minimumTimeout }
 }
 $process = Start-Process -FilePath $exe -ArgumentList $argumentLine -WorkingDirectory $runDir `
     -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
@@ -83,6 +87,18 @@ if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $frame)) {
 }
 if ($CombatScenario -and -not (Select-String -LiteralPath $stdout -Pattern '\[Playtest\] Зомби погиб' -Quiet)) {
     throw "Бой не подтверждён сообщением клиента: $stdout"
+}
+if ($Stage9Scenario) {
+    foreach ($stage in @('День: овца погибла, шерсть видна на земле', 'Ночь: факел установлен', 'Зомби погиб')) {
+        if (-not (Select-String -LiteralPath $stdout -Pattern ([regex]::Escape($stage)) -Quiet)) {
+            throw "Этап '$stage' не подтверждён: $stdout"
+        }
+    }
+    foreach ($name in @('day.bmp', 'night.bmp')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $runDir $name))) {
+            throw "Не создан кадр $name в $runDir"
+        }
+    }
 }
 
 $header = New-Object byte[] 54
@@ -108,6 +124,8 @@ if ($header[0] -ne 0x42 -or $header[1] -ne 0x4D -or
 [pscustomobject]@{
     Directory = $runDir
     Frame = $frame
+    DayFrame = if ($Stage9Scenario) { Join-Path $runDir 'day.bmp' } else { $null }
+    NightFrame = if ($Stage9Scenario) { Join-Path $runDir 'night.bmp' } else { $null }
     StandardOutput = $stdout
     StandardError = $stderr
     CombatTests = $combatLog

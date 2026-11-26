@@ -13,7 +13,7 @@ namespace Server;
 /// Высоты столбца чанков считает шум — около миллисекунды на столбец. Чтобы не тратить на это тик сервера, их заранее
 /// считают потоки генерации (<see cref="Prepare"/>), а <see cref="IsOpen"/> из потока сервера обычно только читает кеш.
 /// </remarks>
-internal sealed class NaturalSky(TerrainGenerator terrain) : ISkyAbove
+internal sealed class NaturalSky(IWorldGenerator terrain) : ISkyAbove
 {
     /// <summary>Сколько столбцов чанков помнить (по 4 КБ). Больше — забываем все: посчитать заново дёшево.</summary>
     private const int MaxColumns = 4096;

@@ -15,3 +15,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/background-playtest.ps
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/background-playtest.ps1 -CombatScenario
 ```
+
+Для цельного прогона этапа 9 используй `-Stage9Scenario`. В одном новом мире сценарий днём ставит и убивает овцу, подтверждает выпавшую шерсть, переводит время в ночь, ставит факел и затем убивает зомби медным мечом. Результат — `day.bmp`, `night.bmp`, `frame.bmp` и `stdout.log` в каталоге прогона. Сценарий использует яйца призыва для ближнего боя; естественное появление по свету проверяется отдельно.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/background-playtest.ps1 -Stage9Scenario
+```

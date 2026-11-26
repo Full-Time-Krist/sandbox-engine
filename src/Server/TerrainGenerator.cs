@@ -28,7 +28,7 @@ namespace Server;
 /// Потокобезопасен: после настройки шумы только читаются, поэтому один генератор используют все фоновые потоки.
 /// </para>
 /// </remarks>
-internal sealed class TerrainGenerator
+internal sealed class TerrainGenerator : IWorldGenerator
 {
     public const int SeaLevel = 0;
 
@@ -225,6 +225,8 @@ internal sealed class TerrainGenerator
         return (x, z); // в сплошном лесу 33 × 33 без просвета — как раньше
     }
 
+    (int X, int Z) IWorldGenerator.SpawnColumnNear(int x, int z) => SpawnColumnNear(x, z);
+
     /// <summary>
     /// Естественная высота столбцов чанка по X и Z: над ней генератор не ставит ничего — ни рельефа, ни деревьев.
     /// Индекс — <c>x + z × 32</c> (локальные координаты). Нужна свету: солнце над незагруженными чанками
@@ -258,6 +260,8 @@ internal sealed class TerrainGenerator
         }
         return tops;
     }
+
+    int[] IWorldGenerator.NaturalTops(int chunkX, int chunkZ) => NaturalTops(chunkX, chunkZ);
 
     /// <summary>Есть ли блок какого-нибудь дерева в столбце (<paramref name="x"/>, <paramref name="z"/>) на высотах [<paramref name="fromY"/>; <paramref name="toY"/>].</summary>
     internal bool HasTreeBlock(int x, int z, int fromY, int toY)
