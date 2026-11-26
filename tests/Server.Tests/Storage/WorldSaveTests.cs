@@ -87,11 +87,29 @@ public sealed class WorldSaveTests : IDisposable
     }
 
     [Fact]
+    public void VersionTwoSave_ReopensWithSameGenerationAndChunks()
+    {
+        var info = Info with { GenerationVersion = WorldGeneration.Biomes };
+        var position = new ChunkPos(-2, -1, 1);
+        var chunk = MixedChunk(position, _registry, "base:stone", "base:dirt");
+        using (var save = Open())
+        {
+            save.Initialize(info);
+            save.SaveChunk(chunk);
+        }
+
+        using var reopened = Open();
+        Assert.Equal(info, reopened.Info);
+        Assert.True(chunk.Blocks.SequenceEqual(Load(reopened, position).Blocks));
+        Assert.Equal(2L, Execute("SELECT value FROM meta WHERE key = 'generation_version'"));
+    }
+
+    [Fact]
     public void UnsupportedGenerationVersion_IsRefused()
     {
         using (var save = Open())
             save.Initialize(Info);
-        Overwrite("UPDATE meta SET value = 2 WHERE key = 'generation_version'");
+        Overwrite("UPDATE meta SET value = 3 WHERE key = 'generation_version'");
 
         Assert.Throws<InvalidDataException>(() => Open());
     }

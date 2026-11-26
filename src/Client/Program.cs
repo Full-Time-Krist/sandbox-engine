@@ -20,16 +20,18 @@ var worldName = StringArgument("--world") ?? "world";
 if (worldName.Length == 0 || worldName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || worldName.Trim('.').Length == 0)
     throw new ArgumentException($"Недопустимое имя мира: '{worldName}'");
 var backgroundDir = StringArgument("--background-playtest");
+var backgroundMenu = args.Contains("--background-menu");
+if (backgroundMenu && backgroundDir == null)
+    throw new ArgumentException("--background-menu требует --background-playtest.");
 if (backgroundDir != null)
 {
     if (!Path.IsPathFullyQualified(backgroundDir))
         throw new ArgumentException("Для фоновой проверки нужен абсолютный путь каталога.");
     Directory.CreateDirectory(backgroundDir);
 }
-var savePath = Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), product, "Saves", worldName, "world.db");
-if (backgroundDir != null)
-    savePath = Path.Combine(backgroundDir, "world.db");
+string SavePathFor(string name) => backgroundDir != null
+    ? Path.Combine(backgroundDir, "world.db")
+    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), product, "Saves", name, "world.db");
 
 // Сид и точка появления действуют только при создании мира, дальше они хранятся в сохранении.
 // Сид: --seed 123, без аргумента — случайный. Точка появления: --spawn 1000000 1000000 — для проверки мира
@@ -47,56 +49,46 @@ if (StringArgument("--mode") is { } modeName)
 }
 
 // Моды: общая папка %LOCALAPPDATA%\<название игры>\Mods\ (Linux: ~/.local/share/<название игры>/Mods/), включены во всех мирах.
-// --mods ПАПКА подменяет её: так проверки вживую не трогают моды игрока. Общую папку создаём, чтобы её было легко найти.
+// --mods ПАПКА подменяет её: так проверки вживую не трогают моды игрока. В меню папку не создаём.
 var modsDirectory = StringArgument("--mods")
-    ?? Directory.CreateDirectory(backgroundDir != null ? Path.Combine(backgroundDir, "mods") : Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), product, "Mods")).FullName;
-IReadOnlyList<ModInfo> mods = [];
+    ?? (backgroundDir != null ? Path.Combine(backgroundDir, "mods") : Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), product, "Mods"));
 
-// Одиночная игра: встроенный сервер в том же процессе, в своём потоке, связь через очереди в памяти.
-// Для мультиплеера здесь будет сетевое соединение вместо LocalConnection и null вместо сервера.
-using var server = CreateServer();
-if (server == null)
-    return 1;
-var (clientConnection, serverConnection) = LocalConnection.CreatePair<ClientMessage, ServerMessage>();
-server.Connect(serverConnection);
-
-// Порядок освобождения обратный: сначала закрывается окно, затем останавливается поток сервера,
-// и только потом сервер (он останавливает генерацию и дописывает сохранение).
-using var host = new ServerHost(server);
-host.Start();
-
+// Одиночная игра: сервер и соединение создаются только при входе в мир, после открытия окна.
 var captureAfterSeconds = IntArgument("--capture-after", 0) ?? 12;
 if (backgroundDir != null && captureAfterSeconds is < 1 or > 45)
     throw new ArgumentOutOfRangeException("--capture-after", "Допустимо от 1 до 45 секунд.");
 var backgroundCombat = args.Contains("--background-combat");
 var backgroundStage9 = args.Contains("--background-stage9");
-if ((backgroundCombat || backgroundStage9) && (backgroundDir == null || defaultMode != GameMode.Creative)
-    || backgroundCombat && backgroundStage9)
+var backgroundFlight = args.Contains("--background-flight");
+if (backgroundMenu && (backgroundCombat || backgroundStage9 || backgroundFlight))
+    throw new ArgumentException("Сценарий меню нельзя совмещать с игровым сценарием.");
+if ((backgroundCombat || backgroundStage9 || backgroundFlight) && (backgroundDir == null || defaultMode != GameMode.Creative)
+    || (backgroundCombat ? 1 : 0) + (backgroundStage9 ? 1 : 0) + (backgroundFlight ? 1 : 0) > 1)
     throw new ArgumentException("Фоновый сценарий требует --background-playtest и --mode creative; выбери один сценарий.");
 using var app = new ClientApp(new WindowSettings { Title = product, IsVisible = backgroundDir == null },
-    clientConnection, host, mods, backgroundDir == null ? null : Path.Combine(backgroundDir, "frame.bmp"), captureAfterSeconds,
-    backgroundCombat, backgroundStage9);
+    CreateSession, backgroundMenu ? null : backgroundDir != null || args.Contains("--world") ? worldName : null,
+    backgroundDir == null ? null : Path.Combine(backgroundDir, "frame.bmp"), captureAfterSeconds,
+    backgroundCombat, backgroundStage9, backgroundFlight);
 app.Run();
 return 0;
 
-// Сервер первым читает моды и контент: ошибку показываем одной строкой с модом или файлом, а не стеком вызовов.
-GameServer? CreateServer()
+// Сервер первым читает моды и контент; причину ошибки выводим с модом или файлом.
+LocalGameSession CreateSession(string name)
 {
     try
     {
-        mods = ModDiscovery.Discover(modsDirectory);
-        return new GameServer(seed, spawnColumn: spawnColumn, savePath: savePath, defaultMode: defaultMode, mods: mods);
+        return LocalGameSession.Start(SavePathFor(name), seed, spawnColumn, defaultMode, modsDirectory);
     }
     catch (ContentLoadException exception)
     {
         Console.Error.WriteLine($"[Content] Ошибка в контенте игры: {exception.Message}");
-        return null;
+        throw;
     }
     catch (ModLoadException exception)
     {
         Console.Error.WriteLine($"[Mods] {exception.Message}");
-        return null;
+        throw;
     }
 }
 

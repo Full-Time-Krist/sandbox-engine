@@ -64,6 +64,29 @@ public sealed class CaveTerrainGeneratorTests
     }
 
     [Fact]
+    public void NaturalTops_MatchEveryColumnAroundEntrance()
+    {
+        var generator = new BiomeTerrainGenerator(Blocks, seed: 43);
+        var entrance = generator.EntranceInCell(-1, 0)!.Value;
+        var map = new ChunkMap();
+        for (var chunkX = -2; chunkX <= -1; chunkX++)
+        for (var chunkZ = 1; chunkZ <= 2; chunkZ++)
+        for (var chunkY = -1; chunkY <= 0; chunkY++)
+            map.Set(generator.Generate(new ChunkPos(chunkX, chunkY, chunkZ)));
+
+        for (var x = entrance.X - 4; x <= entrance.X + 4; x++)
+        for (var z = entrance.Z - 4; z <= entrance.Z + 36; z++)
+        {
+            var tops = generator.NaturalTops(x >> ChunkMath.Bits, z >> ChunkMath.Bits);
+            var naturalTop = tops[(x & ChunkMath.Mask) + (z & ChunkMath.Mask) * ChunkMath.Size];
+            var actualTop = Enumerable.Range(-32, 64)
+                .Where(y => !map.GetBlock(new BlockPos(x, y, z)).IsAir)
+                .Max() + 1;
+            Assert.Equal(actualTop, naturalTop);
+        }
+    }
+
+    [Fact]
     public void Caves_CrossAllChunkFacesWithoutGenerationOrder()
     {
         var generator = new BiomeTerrainGenerator(Blocks, seed: 43);

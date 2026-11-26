@@ -9,6 +9,8 @@
 Обычный прогон проверяет загрузку, OpenGL-рендер и сохранение кадра. -RunCombatTests
 проверяет серверную логику, -CombatScenario выполняет бой в скрытом клиенте,
 -Stage9Scenario проходит день, ночь и бой в одном временном мире.
+-FlightScenario поднимает игрока и летит вперёд через обычную физику без системного ввода.
+-MenuScenario проверяет главное меню без создания мира.
 #>
 param(
     [string]$OutputDirectory,
@@ -17,9 +19,13 @@ param(
     [ValidateRange(1, 45)][int]$CaptureAfterSeconds = 12,
     [ValidateRange(10, 120)][int]$TimeoutSeconds = 60,
     [int]$Seed = 1,
+    [int]$SpawnX = 0,
+    [int]$SpawnZ = 0,
     [switch]$RunCombatTests,
     [switch]$CombatScenario,
     [switch]$Stage9Scenario,
+    [switch]$FlightScenario,
+    [switch]$MenuScenario,
     [switch]$NoBuild
 )
 
@@ -61,13 +67,17 @@ if (-not (Test-Path -LiteralPath $exe)) { throw "Не найден клиент:
 $stdout = Join-Path $runDir 'stdout.log'
 $stderr = Join-Path $runDir 'stderr.log'
 $frame = Join-Path $runDir 'frame.bmp'
-$argumentLine = '--world playtest --mode {0} --seed {1} --capture-after {2} --background-playtest "{3}"' -f
-    $Mode, $Seed, $CaptureAfterSeconds, $runDir
-if ($CombatScenario -or $Stage9Scenario) {
-    if ($Mode -ne 'creative') { throw 'Боевой сценарий начинается в творческом режиме.' }
-    if ($CombatScenario -and $Stage9Scenario) { throw 'Выберите только один сценарий.' }
-    $argumentLine += $(if ($Stage9Scenario) { ' --background-stage9' } else { ' --background-combat' })
-    $minimumTimeout = if ($Stage9Scenario) { 120 } else { 80 }
+$argumentLine = '--world playtest --mode {0} --seed {1} --spawn {2} {3} --capture-after {4} --background-playtest "{5}"' -f
+    $Mode, $Seed, $SpawnX, $SpawnZ, $CaptureAfterSeconds, $runDir
+if ($MenuScenario) {
+    if ($CombatScenario -or $Stage9Scenario -or $FlightScenario) { throw 'Сценарий меню запускается отдельно от игровых сценариев.' }
+    $argumentLine += ' --background-menu'
+}
+if ($CombatScenario -or $Stage9Scenario -or $FlightScenario) {
+    if ($Mode -ne 'creative') { throw 'Фоновый сценарий начинается в творческом режиме.' }
+    if (([int]$CombatScenario.IsPresent + [int]$Stage9Scenario.IsPresent + [int]$FlightScenario.IsPresent) -gt 1) { throw 'Выберите только один сценарий.' }
+    $argumentLine += $(if ($Stage9Scenario) { ' --background-stage9' } elseif ($FlightScenario) { ' --background-flight' } else { ' --background-combat' })
+    $minimumTimeout = if ($Stage9Scenario) { 120 } elseif ($FlightScenario) { 90 } else { 80 }
     if ($TimeoutSeconds -lt $minimumTimeout) { $TimeoutSeconds = $minimumTimeout }
 }
 $process = Start-Process -FilePath $exe -ArgumentList $argumentLine -WorkingDirectory $runDir `
@@ -85,8 +95,17 @@ if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $frame)) {
     $errorText = if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr -Raw -Encoding UTF8 } else { '' }
     throw "Фоновая проверка не создала кадр (код $exitCode): $errorText"
 }
+if ($MenuScenario) {
+    if (Test-Path -LiteralPath (Join-Path $runDir 'world.db')) { throw "Главное меню создало мир в $runDir" }
+    if (-not (Select-String -LiteralPath $stdout -Pattern '\[Playtest\] Главное меню: кадр сохранён' -Quiet)) {
+        throw "Снимок главного меню не подтверждён: $stdout"
+    }
+}
 if ($CombatScenario -and -not (Select-String -LiteralPath $stdout -Pattern '\[Playtest\] Зомби погиб' -Quiet)) {
     throw "Бой не подтверждён сообщением клиента: $stdout"
+}
+if ($FlightScenario -and -not (Select-String -LiteralPath $stdout -Pattern '\[Playtest\] Полёт завершён' -Quiet)) {
+    throw "Полёт не подтверждён сообщением клиента: $stdout"
 }
 if ($Stage9Scenario) {
     foreach ($stage in @('День: овца погибла, шерсть видна на земле', 'Ночь: факел установлен', 'Зомби погиб')) {

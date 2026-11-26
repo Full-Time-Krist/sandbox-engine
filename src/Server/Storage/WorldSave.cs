@@ -200,8 +200,8 @@ internal sealed class WorldSave : IDisposable
     {
         if (Info != null)
             throw new InvalidOperationException("Мир уже создан");
-        if (info.GenerationVersion != WorldGeneration.Current)
-            throw new ArgumentOutOfRangeException(nameof(info), "Неподдерживаемая версия генерации нового мира.");
+        if (info.GenerationVersion is not (WorldGeneration.Legacy or WorldGeneration.Biomes))
+            throw new ArgumentOutOfRangeException(nameof(info), "Неподдерживаемая версия генерации мира.");
 
         // Своё соединение: соединение записи уже принадлежит потоку записи, а SQLite-соединение — одному потоку за раз.
         using var connection = OpenConnection();
@@ -663,7 +663,7 @@ internal sealed class WorldSave : IDisposable
         if (ReadMeta(_writeConnection, "default_mode") is { } storedMode && !GameModes.TryParse(storedMode as string, out mode))
             throw new InvalidDataException($"В сохранении неизвестный режим по умолчанию '{storedMode}'.");
         var generationVersion = Convert.ToInt32(Required("generation_version"));
-        if (generationVersion != WorldGeneration.Legacy)
+        if (generationVersion is not (WorldGeneration.Legacy or WorldGeneration.Biomes))
             throw new InvalidDataException($"В сохранении неподдерживаемая версия генерации: {generationVersion}.");
         return new WorldInfo(Convert.ToInt32(Required("seed")), spawn, mode, generationVersion);
     }

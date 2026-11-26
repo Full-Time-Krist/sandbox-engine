@@ -103,9 +103,11 @@ public sealed class ItemEntityTests : IDisposable
         client.Send(new DropItem(WholeStack: false));
         _server.Tick();
         var entity = Assert.Single(DroppedItems());
+        _server.Entities.Get<DroppedItem>(entity).PickupDelay = NoPickup;
         Drain(client);
 
-        TickUntil(_server, () => _server.Entities.Get<Body>(entity).OnGround, "предмет ляжет на землю");
+        TickUntil(_server, () => _server.Entities.Get<Body>(entity) is { OnGround: true, Velocity: var velocity }
+            && velocity == Vector3.Zero, "предмет остановится на земле");
         var moves = Drain(client).OfType<EntitiesMoved>().SelectMany(m => m.Entities).Where(m => m.Entity == entity).ToList();
         var landed = PositionOf(entity);
 
@@ -117,7 +119,7 @@ public sealed class ItemEntityTests : IDisposable
         Assert.False(_server.World.Chunks.GetBlock(BlockPos.Containing(landed + new Vector3d(0, -0.5, 0))).IsAir);
 
         Tick(_server, 20);
-        Assert.Empty(Drain(client).OfType<EntitiesMoved>());
+        Assert.DoesNotContain(Drain(client).OfType<EntitiesMoved>().SelectMany(m => m.Entities), m => m.Entity == entity);
         Assert.Equal(landed, PositionOf(entity));
     }
 

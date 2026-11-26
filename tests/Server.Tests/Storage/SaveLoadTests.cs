@@ -54,14 +54,40 @@ public sealed class SaveLoadTests : IDisposable
     {
         // Сохраняется каждый сгенерированный чанк, а не только изменённые: генератор будет меняться,
         // и нетронутые места не должны пересоздаваться по-новому.
+        var position = new ChunkPos(0, 0, 0);
+        BlockId[] blocks;
         using (var server = Create())
+        {
             TestServers.JoinAndLoad(server);
+            Assert.Equal(WorldGeneration.Biomes, server.World.GenerationVersion);
+            blocks = server.World.Chunks.Get(position)!.Blocks.ToArray();
+        }
 
         using var restarted = Create();
         TestServers.JoinAndLoad(restarted);
 
+        Assert.Equal(WorldGeneration.Biomes, restarted.World.GenerationVersion);
         Assert.Equal(0, restarted.World.GeneratedCount);
         Assert.True(restarted.World.LoadedCount >= TestServers.AreaSize());
+        Assert.True(blocks.SequenceEqual(restarted.World.Chunks.Get(position)!.Blocks));
+    }
+
+    [Fact]
+    public void ExistingLegacyWorld_GeneratesUnexploredChunkWithLegacyAlgorithm()
+    {
+        var content = GameContent.Load();
+        var legacy = new TerrainGenerator(BaseBlocks.From(content.Blocks), seed: 43);
+        var height = legacy.SurfaceHeight(0, 0);
+        using (var save = WorldSave.Open(_directory.SaveFile, content.Blocks, content.Items))
+            save.Initialize(new WorldInfo(43, new Vector3d(0.5, height, 0.5), GameMode.Creative,
+                WorldGeneration.Legacy));
+
+        using var server = Create(seed: 999);
+        TestServers.JoinAndLoad(server);
+        Assert.Equal(43, server.World.Seed);
+        Assert.Equal(WorldGeneration.Legacy, server.World.GenerationVersion);
+        var position = new ChunkPos(0, 0, 0);
+        Assert.True(legacy.Generate(position).Blocks.SequenceEqual(server.World.Chunks.Get(position)!.Blocks));
     }
 
     [Fact]

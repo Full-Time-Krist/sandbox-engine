@@ -65,9 +65,15 @@ internal sealed class PlayerController(Camera camera, ChunkMap world, BlockRegis
     /// <param name="controlsEnabled">false — клавиши не действуют (курсор не захвачен), но тело падает и тормозит.</param>
     public void Tick(InputState input, bool controlsEnabled)
     {
-        _previousPosition = _state.Position;
         var playerInput = controlsEnabled ? ReadInput(input) : default;
-        _state = PlayerPhysics.Step(_state, playerInput, world, blocks);
+        TickAutomated(playerInput);
+    }
+
+    /// <summary>Фоновый сценарий задаёт ввод напрямую, но проходит через обычную физику игрока.</summary>
+    internal void TickAutomated(PlayerInput input)
+    {
+        _previousPosition = _state.Position;
+        _state = PlayerPhysics.Step(_state, input, world, blocks);
     }
 
     private PlayerInput ReadInput(InputState input)

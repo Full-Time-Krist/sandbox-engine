@@ -14,6 +14,7 @@ using Shared.Mobs;
 using Shared.Modding;
 using Shared.Networking;
 using Shared.Protocol;
+using Shared.Physics;
 using Shared.Quests;
 using Shared.Voxels;
 using Silk.NET.Input;
@@ -22,22 +23,23 @@ using Silk.NET.OpenGL;
 
 namespace Client;
 
-/// <param name="connection">Канал к серверу: локальный в одиночной игре, сетевой в мультиплеере.</param>
-/// <param name="integratedServer">
-/// Встроенный сервер одиночной игры, работающий в своём потоке; в мультиплеере null.
-/// Клиент его не тикает, а только следит, не упал ли он.
-/// </param>
 internal sealed class ClientApp(
     WindowSettings settings,
-    IConnection<ClientMessage, ServerMessage> connection,
-    ServerHost? integratedServer,
-    IReadOnlyList<ModInfo> mods,
+    Func<string, LocalGameSession> startSession,
+    string? initialWorld,
     string? backgroundCapture = null,
     int captureAfterSeconds = 12,
     bool backgroundCombat = false,
-    bool backgroundStage9 = false)
+    bool backgroundStage9 = false,
+    bool backgroundFlight = false)
     : Application(settings, GameTime.TicksPerSecond)
 {
+    private LocalGameSession? _session;
+    private bool _gameResourcesDisposed = true;
+    private MainMenuScreen _menu = null!;
+    private IConnection<ClientMessage, ServerMessage> connection => _session!.Connection;
+    private ServerHost? integratedServer => _session?.Host;
+    private IReadOnlyList<ModInfo> mods => _session!.Mods;
     /// <summary>Камера в глазах игрока. Направление взгляда при входе задаёт сервер (<see cref="JoinAccepted.StartLook"/>).</summary>
     private readonly Camera _camera = new();
     private readonly ClientWorld _world = new();
@@ -96,6 +98,8 @@ internal sealed class ClientApp(
     /// </summary>
     private (BlockPos Pos, BlockId Block, ItemId Held, int Slot, double Start, double Seconds)? _breaking;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    private long _flightStartTick = -1;
+    private Vector3d _flightStartPosition;
 
     /// <summary>
     /// Повтор действий предмета при удержании: ЛКМ в творческом (в выживании темп ломания задаёт твёрдость блока)
@@ -166,6 +170,35 @@ internal sealed class ClientApp(
     private int _sheepAttacks;
 
     protected override void OnLoad()
+    {
+        _menu = new MainMenuScreen(Gl, Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts", "ui.ttf"), Window.FramebufferSize);
+        UpdateAspectRatio(Window.FramebufferSize);
+        StatusText = "Главное меню";
+        if (initialWorld != null)
+            StartGame(initialWorld);
+    }
+
+    private void StartGame(string worldName)
+    {
+        _session = startSession(worldName);
+        _gameResourcesDisposed = false;
+        try
+        {
+            LoadGameResources();
+        }
+        catch
+        {
+            try { DisposeGameResources(); }
+            finally
+            {
+                _session.Dispose();
+                _session = null;
+            }
+            throw;
+        }
+    }
+
+    private void LoadGameResources()
     {
         // Цвет неба меняется по времени суток: выставляется каждый кадр (Atmosphere).
         Gl.ClearColor(Atmosphere.DayColor.X, Atmosphere.DayColor.Y, Atmosphere.DayColor.Z, 1f);
@@ -270,6 +303,8 @@ internal sealed class ClientApp(
 
     protected override void OnTick()
     {
+        if (_session == null)
+            return;
         // Сервер тикает в своём потоке; ответы на действия клиента приходят через очередь, обычно к следующему тику.
         if (integratedServer?.Fault is { } fault)
             throw new InvalidOperationException("Встроенный сервер упал", fault);
@@ -282,7 +317,10 @@ internal sealed class ClientApp(
         // После сообщений: путь мобов за этот тик качает их лапы.
         _entities.EndTick();
 
-        _controller.Tick(Input, controlsEnabled: Input.IsCursorCaptured);
+        if (backgroundFlight && RunBackgroundFlight() is { } flightInput)
+            _controller.TickAutomated(flightInput);
+        else
+            _controller.Tick(Input, controlsEnabled: Input.IsCursorCaptured);
 
         if (++_tick % GameTime.TicksPerSecond == 0)
             UpdateStatusText();
@@ -451,6 +489,11 @@ internal sealed class ClientApp(
 
     protected override void OnRender(double deltaTime, float alpha)
     {
+        if (_session == null)
+        {
+            RenderMenu();
+            return;
+        }
         // deltaTime — промежуток от прошлого кадра: долгий кадр виден по нему в следующем.
         // Первый промежуток не считаем: в него входит запуск (окно, текстуры, шейдеры), а не игра.
         var frameMs = deltaTime * 1000;
@@ -544,18 +587,80 @@ internal sealed class ClientApp(
             _stage9Step = 8;
         }
 
-        if (backgroundCapture != null && (!(backgroundCombat || backgroundStage9)
+        if (backgroundCapture != null && (!(backgroundCombat || backgroundStage9 || backgroundFlight)
+            || backgroundFlight && _flightStartTick >= 0 && _tick - _flightStartTick >= 35 * GameTime.TicksPerSecond
             || _combatMobDied && _clock.Elapsed.TotalSeconds >= _combatStepAt + 0.25)
             && _clock.Elapsed.TotalSeconds >= captureAfterSeconds
             && _joined && _inventoryReceived && _world.LoadArea is { } area
             && _world.Chunks.Count >= area.SortedOffsets().Length)
         {
+            if (backgroundFlight)
+            {
+                if (_controller.Position.Z > _flightStartPosition.Z - 350)
+                    throw new InvalidOperationException("Фоновый полёт не прошёл запланированную дистанцию.");
+                Console.WriteLine($"[Playtest] Полёт завершён: {_controller.Position:F0}");
+            }
             FrameCapture.SaveBmp(Gl, _framebufferSize.X, _framebufferSize.Y, backgroundCapture);
             Console.WriteLine($"[Playtest] Кадр сохранён: {backgroundCapture}; чанков {_world.Chunks.Count}");
             Window.Close();
         }
-        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds > (backgroundStage9 ? 110 : backgroundCombat ? 70 : 45))
+        if (backgroundCapture != null && _clock.Elapsed.TotalSeconds > (backgroundStage9 ? 110 : backgroundFlight ? 80 : backgroundCombat ? 70 : 45))
             throw new TimeoutException("Фоновый сценарий не завершился вовремя.");
+    }
+
+    private void RenderMenu()
+    {
+        if (_framebufferSize.X <= 0 || _framebufferSize.Y <= 0)
+            return;
+        Gl.ClearColor(0.08f, 0.12f, 0.16f, 1f);
+        Gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+        var mouse = MouseFramebufferPosition;
+        _menu.Draw(_framebufferSize, mouse);
+        if (Input.WasKeyPressed(Key.Escape)
+            || Input.WasMousePressed(MouseButton.Left) && _menu.ExitBounds(_framebufferSize).Contains(mouse))
+        {
+            Window.Close();
+            return;
+        }
+        if (Input.WasKeyPressed(Key.Enter)
+            || Input.WasMousePressed(MouseButton.Left) && _menu.PlayBounds(_framebufferSize).Contains(mouse))
+        {
+            try
+            {
+                StartGame("world");
+            }
+            catch (Exception exception)
+            {
+                _menu.Error = exception.Message;
+                Console.Error.WriteLine($"[Menu] Не удалось открыть мир: {exception}");
+            }
+        }
+        if (_session == null && backgroundCapture != null && _clock.Elapsed.TotalSeconds >= captureAfterSeconds)
+        {
+            FrameCapture.SaveBmp(Gl, _framebufferSize.X, _framebufferSize.Y, backgroundCapture);
+            Console.WriteLine($"[Playtest] Главное меню: кадр сохранён: {backgroundCapture}");
+            Window.Close();
+        }
+    }
+
+    /// <summary>Подъём и полёт с тем же вводом и физикой, что при игре; окно остаётся скрытым.</summary>
+    private PlayerInput? RunBackgroundFlight()
+    {
+        if (_flightStartTick < 0)
+        {
+            if (_clock.Elapsed.TotalSeconds < captureAfterSeconds || !_joined || _world.LoadArea is not { } area
+                || _world.Chunks.Count < area.SortedOffsets().Length)
+                return null;
+            _flightStartTick = _tick;
+            _flightStartPosition = _controller.Position;
+            _controller.IsFlying = true;
+            Console.WriteLine($"[Playtest] Полёт начат: {_controller.Position:F0}");
+        }
+
+        var elapsed = _tick - _flightStartTick;
+        return elapsed < 10 * GameTime.TicksPerSecond
+            ? new PlayerInput(default, Jump: true, Sprint: true)
+            : new PlayerInput(new Vector2(0, -1), Sprint: true, Facing: new Vector2(0, -1));
     }
 
     /// <summary>Проверка боя через обычные сообщения клиента; не использует ввод или фокус рабочего стола.</summary>
@@ -1040,22 +1145,38 @@ internal sealed class ClientApp(
 
     protected override void OnUnload()
     {
-        _chunkRenderer.Dispose();
-        _blockTextures.Dispose();
-        _inventoryScreen.Dispose();
-        _cracks.Dispose();
-        _crackShader.Dispose();
-        _itemRenderer.Dispose();
-        _itemShader.Dispose();
-        _mobRenderer.Dispose();
-        _mobShader.Dispose();
-        _mobTextures.Dispose();
-        _sky.Dispose();
-        _skyShader.Dispose();
-        _hud.Dispose();
-        _journal.Dispose();
-        _selectionBox.Dispose();
-        _lineShader.Dispose();
-        _chunkShader.Dispose();
+        try
+        {
+            DisposeGameResources();
+        }
+        finally
+        {
+            try { _session?.Dispose(); }
+            finally { _menu?.Dispose(); }
+        }
+    }
+
+    private void DisposeGameResources()
+    {
+        if (_gameResourcesDisposed)
+            return;
+        _gameResourcesDisposed = true;
+        _chunkRenderer?.Dispose();
+        _blockTextures?.Dispose();
+        _inventoryScreen?.Dispose();
+        _cracks?.Dispose();
+        _crackShader?.Dispose();
+        _itemRenderer?.Dispose();
+        _itemShader?.Dispose();
+        _mobRenderer?.Dispose();
+        _mobShader?.Dispose();
+        _mobTextures?.Dispose();
+        _sky?.Dispose();
+        _skyShader?.Dispose();
+        _hud?.Dispose();
+        _journal?.Dispose();
+        _selectionBox?.Dispose();
+        _lineShader?.Dispose();
+        _chunkShader?.Dispose();
     }
 }

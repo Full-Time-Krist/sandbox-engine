@@ -121,6 +121,9 @@ public sealed class MobAiTests : IDisposable
             Assert.NotEqual(BrainState.Chase, BrainOf(zombie).State); // даже на тик не «замечает»
         }
 
+        // Пока игрок в творческом, зомби может уйти за радиус обнаружения.
+        // Перед проверкой погони ставим его на фиксированное расстояние.
+        _server.Entities.Get<Position>(zombie).Value = At(4, 0);
         _server.SetGameMode(_client.PlayerId, GameMode.Survival);
         TestServers.TickUntil(_server, () => BrainOf(zombie).State == BrainState.Chase, "погоня в выживании", 5);
 

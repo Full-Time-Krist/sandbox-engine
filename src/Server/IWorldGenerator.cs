@@ -17,7 +17,7 @@ internal static class WorldGeneration
 {
     public const int Legacy = 1;
     public const int Biomes = 2;
-    public const int Current = Legacy;
+    public const int Current = Biomes;
 
     public static IWorldGenerator Create(BaseBlocks blocks, int seed, int version) => version switch
     {
